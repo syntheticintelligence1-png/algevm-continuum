@@ -185,6 +185,21 @@ def cmd_tui(args: argparse.Namespace) -> int:
     )
 
 
+def cmd_gate(args: argparse.Namespace) -> int:
+    from algevm.receipts import verify_v9_receipt_gate
+
+    rep = verify_v9_receipt_gate(
+        args.manifold,
+        require_socratic_dialectic=True,
+        require_v11_formal=True,
+        require_v12_attack_first=True,
+        require_v13_novelty=True,
+        require_v14_steering=True,
+    )
+    print(json.dumps(rep.to_dict(), indent=2))
+    return 0 if rep.passed else 2
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="algevm", description="Bytecode-to-Z3 Neuro-Symbolic Adversarial Algebraic Verification Engine")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -230,6 +245,10 @@ def build_parser() -> argparse.ArgumentParser:
     spref.add_argument("--manifold", default="")
     spref.add_argument("--strict", action="store_true", help="Exit code 2 on NO_GO_PAUSED_OR_DUST")
     spref.set_defaults(func=cmd_preflight)
+
+    sg = sub.add_parser("gate", help="Run every receipt gate, including the V14 agent-steering gate")
+    sg.add_argument("--manifold", required=True)
+    sg.set_defaults(func=cmd_gate)
 
     stui = sub.add_parser("tui", help="Launch Continuum V9 x algevm pure-ASCII Terminal Command Center")
     stui.add_argument("--manifold", default="", help="Continuum V9 manifold directory to watch live")

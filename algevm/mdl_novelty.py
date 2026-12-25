@@ -324,6 +324,10 @@ class MDLNoveltyGate:
         is_moat = len(reasons) == 0
         if is_moat:
             tier = "MOAT_UNIQUE"
+        elif effective_residual < 5.5:
+            # Matching more named primitives adds grammar bits but no novelty, so without a
+            # certified irreducible component the finding cannot rank above compressible.
+            tier = "CROWD_COMPRESSIBLE_HIGH_DUP_RISK"
         elif total_mdl >= 7.5 and not shallow_by_patch:
             tier = "MODERATE_NOVELTY"
         else:

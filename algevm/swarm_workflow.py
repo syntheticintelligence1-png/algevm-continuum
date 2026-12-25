@@ -104,10 +104,10 @@ Path(MANIFOLD_DIR).mkdir(parents=True, exist_ok=True)
 (Path(MANIFOLD_DIR) / "artifacts").mkdir(parents=True, exist_ok=True)
 
 
-async def _run_wsl_continuum(cli_args: str, summary: str) -> str:
+async def _run_wsl_continuum(cli_args: str, summary: str, module: str = "continuum") -> str:
     cmd = (
         f'wsl -d {WSL_DISTRO} -- bash -lc '
-        f'"PYTHONPATH={WSL_PYTHONPATH} python3 -m continuum {cli_args}"'
+        f'"PYTHONPATH={WSL_PYTHONPATH} python3 -m {module} {cli_args}"'
     )
     return await call_tool(
         "run_command",
@@ -244,9 +244,9 @@ async def _run_enforced_seam_mathematician(seam: dict) -> dict:
         f"2. Load REAL compiled/deployed contracts from `{WSL_SNAPSHOT}` and attach an offline `AnvilRevmBackend` (`fork_url=None`) "
         f"into `NeuroSymbolicSession(contracts=..., evm=revm, manifold_dir='{WSL_MANIFOLD}', role='seam_mathematician', agent_id='{worker_agent_id}')`. "
         f"Empty `contracts={{}}` is blocked by `--strict-v12` (`V12_2_UNGROUNDED_TOY_Z3_BLOCKED`).\n"
-        f"3. Run real bytecode `discover_stoichiometry()`, `extract_residual_egraph()`, `verify_unbounded_chc()`, "
-        f"`solve_tropical_cycles()`, `solve_farkas_deadlock()`, `probe_superadditivity()`, `probe_lie_commutator()`, "
-        f"`probe_discrete_cliffs()`, `probe_readonly_reentrancy()`, `probe_utilization_shock()`, and Socratic `!A` challenges.\n"
+        f"3. Treat anomalies as evidence, not a task list. Call `propose_conjecture(...)` with `targets` (lifted `Contract.fn(args)` "
+        f"names no single anomaly already covers), a `prediction` and a `kill_condition` BEFORE running solvers. Then run the engine call "
+        f"that could prove you wrong and close it with `record_conjecture_verdict(...)`, citing the receipts.\n"
         f"4. Confirm any candidate counterexample on offline `AnvilRevmBackend` + `export_and_verify_forge_poc(...)`; "
         f"if the seam passes all checks cleanly, seal `record_fast_kill_clean(...)`.\n"
     )
@@ -259,8 +259,8 @@ async def _run_enforced_seam_mathematician(seam: dict) -> dict:
         f"Live state extremes: {seam.get('live_state_extremes', [])}\n"
         f"Related desync alerts: {[a for a in desync_alerts if a.get('contract') in contracts_list][:6]}\n\n"
         f"Write a compact scratch Python driver under `{MANIFOLD_DIR}\\artifacts\\work_{worker_agent_id}.py`, "
-        f"execute it via WSL, iterate CEGAR until `BYTECODE_FAITHFUL` or a real bytecode divergence/CTI/witness "
-        f"is obtained, and finish with the exact disk receipt IDs from `session.receipts_emitted`."
+        f"execute it via WSL, and keep testing your conjectures until each is confirmed, refuted or reported unresolved. "
+        f"Finish with the exact disk receipt IDs from `session.receipts_emitted`."
     )
     res = await worker(turn1_prompt, SEAM_WORKER_SCHEMA)
 
@@ -289,7 +289,16 @@ async def _run_enforced_seam_mathematician(seam: dict) -> dict:
             or bool(r.get("payload", {}).get("bytecode_sha256"))
             for r in audit["records"]
         )
-        if has_lift and has_socratic and has_math and has_grounded and not audit["tampered"]:
+        has_closed_conjecture = any(
+            r["payload"].get("kind") == "conjecture"
+            and r["payload"].get("status") != "OPEN"
+            and r["payload"].get("targets")
+            and r["payload"].get("prediction")
+            and r["payload"].get("kill_condition")
+            for r in audit["records"]
+            if r["kind"] == "socratic"
+        )
+        if has_lift and has_socratic and has_closed_conjecture and has_math and has_grounded and not audit["tampered"]:
             res["verified_disk_receipts"] = audit["receipt_ids"]
             break
         log(
@@ -300,7 +309,7 @@ async def _run_enforced_seam_mathematician(seam: dict) -> dict:
             f"REJECTED BY V10 CYBORG ANTI-BYPASS GATE: Your agent_id `{worker_agent_id}` has disk receipts "
             f"{audit['by_kind']} (tampered={audit['tampered']}). You MUST run `NeuroSymbolicSession` "
             f"with `manifold_dir='{WSL_MANIFOLD}'`, `role='seam_mathematician'`, `agent_id='{worker_agent_id}'` "
-            f"in WSL and emit: (1) `socratic` ConservationSpec + coupled conjecture receipt, (2) real `lift` receipt, "
+            f"in WSL and emit: (1) a `ConservationSpec` and a conjecture of your own with `targets`, `prediction` and `kill_condition`, sealed before the solver runs and closed with a verdict, (2) real `lift` receipt, "
             f"AND (3) real `cegar`/`induction`/`composition` receipt before finishing!",
             SEAM_WORKER_SCHEMA,
         )
@@ -483,6 +492,10 @@ gate_raw = await _run_wsl_continuum(
     "Final V12 Attack-First anti-bypass receipt gate verification",
 )
 
+steering_gate_raw = await _run_wsl_continuum(
+    f"gate --manifold '{WSL_MANIFOLD}'", "V14 agent-steering gate", module="algevm"
+)
+
 final_bundle = {
     "schema": "continuum_v12.swarm_workflow_result.v1",
     "target": TARGET_NAME,
@@ -500,6 +513,7 @@ final_bundle = {
     "phase3_red_team_breaker": breaker_verdict,
     "disk_receipt_audit": _audit_disk_receipts(MANIFOLD_DIR),
     "cli_algevm_gate_output": gate_raw[-4000:],
+    "cli_steering_gate_output": steering_gate_raw[-4000:],
 }
 
 out_file = Path(MANIFOLD_DIR) / "artifacts" / "v12_swarm_final_report.json"

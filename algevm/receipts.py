@@ -254,6 +254,7 @@ def verify_v9_receipt_gate(
     require_v11_formal: bool = False,
     require_v12_attack_first: bool = False,
     require_v13_novelty: bool = False,
+    require_v14_steering: bool = False,
     min_distinct_roles: int = 3,
     min_distinct_agents: int = 2,
 ) -> V9GateReport:
@@ -697,6 +698,11 @@ def verify_v9_receipt_gate(
                     ),
                 }
             )
+
+    if require_v14_steering:
+        from algevm.steering import steering_violations
+
+        violations.extend(steering_violations(valid))
 
     passed = len(violations) == 0
     summary = (

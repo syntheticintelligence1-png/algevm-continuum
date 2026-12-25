@@ -47,8 +47,16 @@ All of these must hold:
 - A live instance meets the exploit condition. `ARMING_NOT_EVALUATED` means nobody has checked; nonzero storage is not evidence.
 - If arming is a function of time or a keeper cadence (a window that opens and closes), one block cannot decide it. A single cold read is `ARMING_UNDERSAMPLED`, never "latent" or clean. Mine the arming onsets from historical logs (`cadence_from_logs`) and report the recurring `PERIODICALLY_ARMED_CADENCE` with its period, window and duty cycle. A schedule that has since stopped does not count as live. Logs from one contract that serves several tokens are mixed together, so check each token's cadence separately.
 - The profit or loss is material after gas, fees and liquidity.
-- It is not just a known bug pattern with extra maths. Check `mdl_sentence` and prior audits.
-- You can explain the cause in plain words and name the smallest fix.
+- It is not just a known bug pattern with extra maths. Check `mdl_sentence` and prior audits, and score novelty with `evaluate_mdl_from_receipts(...)` so claimed math components are backed by real SHA-256 solver receipts and `TopologyMoat` (off-repo/live-clone discovery) stays separate from `MathMoat` (incompressible algebraic proof).
+- You can explain the cause in plain words and name the smallest fix — and test that fix against sibling bypasses and secondary invariants with `run_patch_bypass_self_play(...)`.
+
+## Wave-2 compositional self-play
+
+After Wave-1 produces initial hits, blackboard collisions, and `undersampled_absences`, run `python -m algevm wave2-targets --manifold <DIR>` and launch a focused Wave-2 pass that:
+
+1. **Attacks Wave-1's own minimal patches** (`run_patch_bypass_self_play`) to catch sibling bypasses, zero-fee/alternative routes, and secondary-invariant regressions (e.g., a naive 1-line rounding fix breaking conservation or monotonicity).
+2. **Composes Wave-1 primitives** (`record_wave2_composition`) across blackboard collisions and seam boundaries rather than duplicating Wave-1 standalone hits.
+3. **Closes open `undersampled_absences` axes** (`time`, `instance`, `ordering`, `market`, etc.) with explicit `AxisCoverage` rows.
 
 ## Boundaries
 
@@ -70,6 +78,8 @@ Run `python -m algevm gate --manifold <DIR>`. The V14 check blocks a run when:
 | `V14_CLEANLINESS_CLAIM_FORBIDDEN` | Any `PROVED_SOUND`, `CLEAN`, `SAFE`, or `fast_kill` receipt claiming no bugs |
 | `V14_UNSCOPED_ABSENCE` | A negative receipt does not state which axes it left unsampled |
 | `V14_LAZY_UNSAT_WITHOUT_PIVOT` | A worker exited with 0 breaches after bounded UNSAT without both `!A` challenge and a wider/deeper pivot conjecture |
+| `V14_UNBACKED_MDL_MATH_CLAIM` | A `novelty_audit` receipt claimed `MOAT_UNIQUE` without verified SHA-256 solver receipts backing every claimed math component |
+| `V14_WAVE2_SELFPLAY_MISSING` | `--require-wave2` was set but no verified `patch_self_play` or `wave2_composition` receipt exists on disk |
 
 `undersampled_absences` in the gate output lists the axes still open. It does not block the run, but report them with your results.
 

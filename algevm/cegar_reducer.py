@@ -1503,3 +1503,77 @@ class NeuroSymbolicSession:
         score = NoveltyIrreducibilityEngine.audit_irreducible_depth_z3(**kwargs)
         self._emit_receipt("novelty_audit", score.to_dict())
         return score
+
+    # ---- Continuum V14.2 Wave-2 Compositional Self-Play & Receipt-Backed Dual-Axis MDL ----
+
+    def run_patch_bypass_self_play(self, **kwargs: Any) -> Any:
+        """V14.2: Multi-round Z3 Prover-vs-Patcher self-play with 3-check vacuity guard, sibling
+        BypassProbes, secondary-invariant regression detection, and sealed `patch_self_play` receipt."""
+        from algevm.wave2_selfplay import CompositionalSelfPlayEngine
+        kwargs.setdefault("ledger", None)
+        rep = CompositionalSelfPlayEngine.run_patch_bypass_self_play(**kwargs)
+        payload = rep.to_dict()
+        if "coverage" in kwargs and kwargs["coverage"] is not None:
+            payload["coverage"] = kwargs["coverage"]
+        rec = self._emit_receipt("patch_self_play", payload)
+        if rec is not None:
+            rep.receipt_id = str(rec["receipt_id"])
+        return rep
+
+    def record_wave2_composition(
+        self,
+        *,
+        composition_id: str,
+        status: str,
+        prior_receipt_ids: list[str],
+        contributing_lemmas: list[str] | None = None,
+        summary: str = "",
+        amplification_factor: float = 1.0,
+        patch_bypass_proved: bool = False,
+        witness: dict[str, Any] | None = None,
+        coverage: list[Any] | None = None,
+    ) -> dict[str, Any] | None:
+        """V14.2: Seal a Wave-2 cross-primitive composition / escalation receipt referencing Wave-1 artifacts."""
+        st = str(status).upper().strip()
+        if st not in ("WAVE2_ESCALATED", "WAVE2_BOUNDED_EXHAUSTED"):
+            raise ValueError(f"Wave-2 composition status must be WAVE2_ESCALATED or WAVE2_BOUNDED_EXHAUSTED, got {status!r}")
+        payload: dict[str, Any] = {
+            "schema": "algevm.wave2_composition.v14_2",
+            "composition_id": composition_id,
+            "status": st,
+            "prior_receipt_ids": list(prior_receipt_ids),
+            "contributing_lemmas": list(contributing_lemmas or []),
+            "summary": summary,
+            "amplification_factor": float(amplification_factor),
+            "patch_bypass_proved": bool(patch_bypass_proved),
+            "witness": dict(witness or {}),
+        }
+        if coverage is not None:
+            payload["coverage"] = coverage
+        return self._emit_receipt("wave2_composition", payload)
+
+    def evaluate_mdl_from_receipts(
+        self,
+        *,
+        finding_id: str,
+        description: str,
+        claimed_math_proofs: list[str] | tuple[str, ...] = (),
+        evidence_receipt_ids: list[str] | tuple[str, ...] = (),
+        gate: Any = None,
+        **kwargs: Any,
+    ) -> Any:
+        """V14.2: Strictly receipt-backed Dual-Axis MDL evaluation (`MathMoat` vs `TopologyMoat`),
+        automatically loading verified SHA-256 receipts from `self.ledger` and sealing `novelty_audit`."""
+        from algevm.mdl_novelty import MDLNoveltyGate
+        g = gate if gate is not None else MDLNoveltyGate()
+        if self.ledger is not None and "manifold_dir" not in kwargs and "receipts_by_id" not in kwargs:
+            kwargs["manifold_dir"] = self.ledger.manifold_dir
+        verdict = g.evaluate_from_receipts(
+            finding_id=finding_id,
+            description=description,
+            claimed_math_proofs=claimed_math_proofs,
+            evidence_receipt_ids=evidence_receipt_ids,
+            **kwargs,
+        )
+        self._emit_receipt("novelty_audit", verdict.to_dict())
+        return verdict

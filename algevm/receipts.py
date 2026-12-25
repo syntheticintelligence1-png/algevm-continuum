@@ -62,6 +62,9 @@ VALID_RECEIPT_KINDS = {
     "spec_diff_oracle",
     "parametric_arming",
     "novelty_audit",
+    # Continuum V14.2 Wave-2 Compositional Self-Play Receipts
+    "patch_self_play",
+    "wave2_composition",
 }
 
 SWARM_ROLES = {
@@ -259,6 +262,7 @@ def verify_v9_receipt_gate(
     require_v12_attack_first: bool = False,
     require_v13_novelty: bool = False,
     require_v14_steering: bool = False,
+    require_wave2_selfplay: bool = False,
     min_distinct_roles: int = 3,
     min_distinct_agents: int = 2,
 ) -> V9GateReport:
@@ -331,6 +335,8 @@ def verify_v9_receipt_gate(
             "spec_diff_oracle",
             "parametric_arming",
             "novelty_audit",
+            "patch_self_play",
+            "wave2_composition",
         )
     ]
 
@@ -400,8 +406,14 @@ def verify_v9_receipt_gate(
             "ARMED_NOW_LIVE",
             "ARMED_NATURAL_REACHABLE",
             "UNARMED_ACROSS_REGION",
+            "SELF_PLAY_CONVERGED",
+            "SELF_PLAY_PATCH_BROKEN",
+            "WAVE2_ESCALATED",
         )
-        or (r["kind"] == "novelty_audit" and r["payload"].get("tier") in ("MOAT_UNIQUE_CANDIDATE", "MODERATE_NOVELTY"))
+        or (
+            r["kind"] == "novelty_audit"
+            and r["payload"].get("tier") in ("MOAT_UNIQUE", "MOAT_UNIQUE_CANDIDATE", "MODERATE_NOVELTY")
+        )
     ]
     if require_cegar_or_induction and not verified_math:
         violations.append(
@@ -602,6 +614,8 @@ def verify_v9_receipt_gate(
                 "parametric_arming",
                 "causal_detector",
                 "novelty_audit",
+                "patch_self_play",
+                "wave2_composition",
             )
             or (r["kind"] == "composition" and int(r["payload"].get("tx_count", 0)) >= 2)
         ]
@@ -641,6 +655,8 @@ def verify_v9_receipt_gate(
             "spec_diff_oracle",
             "parametric_arming",
             "novelty_audit",
+            "patch_self_play",
+            "wave2_composition",
         }
         _WORKER_ANALYSIS_ROLES = {"seam_mathematician", "nstep_escalator", "cross_seam_collider", "red_team_breaker"}
         by_agent: dict[str, list[dict[str, Any]]] = {}
@@ -688,17 +704,26 @@ def verify_v9_receipt_gate(
             r
             for r in valid
             if (
-                r["kind"] in ("spec_diff_oracle", "parametric_arming", "chc_spacer", "tropical_accel")
+                r["kind"] in ("spec_diff_oracle", "parametric_arming", "chc_spacer", "tropical_accel", "wave2_composition")
+                or (
+                    r["kind"] == "patch_self_play"
+                    and (
+                        bool(r["payload"].get("naive_patch_broken", False))
+                        or int(r["payload"].get("min_clean_guard_count", 1)) >= 2
+                    )
+                )
                 or (
                     r["kind"] == "compositional_leak"
                     and len(r["payload"].get("function_sequence") or []) >= 2
                 )
                 or (
                     r["kind"] == "novelty_audit"
-                    and r["payload"].get("tier") in ("MOAT_UNIQUE_CANDIDATE", "MODERATE_NOVELTY")
+                    and r["payload"].get("tier") in ("MOAT_UNIQUE", "MOAT_UNIQUE_CANDIDATE", "MODERATE_NOVELTY")
                     and (
                         int(r["payload"].get("irreducible_depth", 1)) >= 2
                         or bool(r["payload"].get("all_fragments_individually_safe", False))
+                        or bool(r["payload"].get("is_moat_unique", False))
+                        or float(r["payload"].get("math_moat_bits", 0.0)) >= 5.5
                         or str(r["payload"].get("dual_origin", ""))
                         in (
                             "COMPOSITIONAL_INDIVIDUALLY_SAFE",
@@ -726,10 +751,10 @@ def verify_v9_receipt_gate(
                 }
             )
 
-    if require_v14_steering:
+    if require_v14_steering or require_wave2_selfplay:
         from algevm.steering import steering_violations
 
-        violations.extend(steering_violations(valid))
+        violations.extend(steering_violations(valid, require_wave2_selfplay=require_wave2_selfplay))
         violations.extend(coverage_violations(valid))
 
     passed = len(violations) == 0

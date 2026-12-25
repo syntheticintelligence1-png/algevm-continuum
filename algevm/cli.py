@@ -195,9 +195,40 @@ def cmd_gate(args: argparse.Namespace) -> int:
         require_v12_attack_first=True,
         require_v13_novelty=True,
         require_v14_steering=True,
+        require_wave2_selfplay=bool(getattr(args, "require_wave2", False)),
     )
     print(json.dumps(rep.to_dict(), indent=2))
     return 0 if rep.passed else 2
+
+
+def cmd_wave2_targets(args: argparse.Namespace) -> int:
+    from algevm.wave2_selfplay import CompositionalSelfPlayEngine
+
+    targets = CompositionalSelfPlayEngine.mine_wave2_targets(
+        args.manifold,
+        max_cross_pairs=int(args.max_cross_pairs),
+    )
+    briefs = CompositionalSelfPlayEngine.render_wave2_briefs(
+        targets,
+        target_name=str(args.target),
+        manifold_dir=str(args.manifold),
+        snapshot_path=str(args.snapshot or ""),
+        max_workers=int(args.max_workers),
+    )
+    bundle = {
+        "schema": "algevm.wave2_targets.v14_2",
+        "manifold_dir": str(args.manifold),
+        "target_name": str(args.target),
+        "target_count": len(targets),
+        "targets": [t.to_dict() for t in targets],
+        "worker_briefs": briefs,
+    }
+    if args.out:
+        outp = pathlib.Path(args.out)
+        outp.parent.mkdir(parents=True, exist_ok=True)
+        outp.write_text(json.dumps(bundle, indent=2), encoding="utf-8")
+    print(json.dumps(bundle, indent=2))
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -248,7 +279,17 @@ def build_parser() -> argparse.ArgumentParser:
 
     sg = sub.add_parser("gate", help="Run every receipt gate, including the V14 agent-steering gate")
     sg.add_argument("--manifold", required=True)
+    sg.add_argument("--require-wave2", action="store_true", help="Also enforce V14.2 Wave-2 self-play receipt gate")
     sg.set_defaults(func=cmd_gate)
+
+    sw2 = sub.add_parser("wave2-targets", help="Deterministically mine Wave-2 patch-self-play & compositional escalation targets from Wave-1 receipts/blackboard")
+    sw2.add_argument("--manifold", required=True)
+    sw2.add_argument("--target", default="target")
+    sw2.add_argument("--snapshot", default="")
+    sw2.add_argument("--max-cross-pairs", type=int, default=8)
+    sw2.add_argument("--max-workers", type=int, default=4)
+    sw2.add_argument("--out", default="", help="Optional JSON file path to save mined Wave-2 targets and worker briefs")
+    sw2.set_defaults(func=cmd_wave2_targets)
 
     stui = sub.add_parser("tui", help="Launch Continuum V9 x algevm pure-ASCII Terminal Command Center")
     stui.add_argument("--manifold", default="", help="Continuum V9 manifold directory to watch live")

@@ -86,6 +86,8 @@ if not SNAPSHOT_PATH or not MANIFOLD_DIR:
 
 TARGET_NAME = str(_cfg.get("target_name", "target"))
 MAX_SEAMS = int(_cfg.get("max_seams", 4))
+ENABLE_WAVE2 = bool(_cfg.get("enable_wave2_selfplay", True))
+MAX_WAVE2_WORKERS = int(_cfg.get("max_wave2_workers", 4))
 ONLY_CONTRACTS = _cfg.get("only_contracts")
 PREFLIGHT_SPEC = _cfg.get("preflight_spec")
 DEP_BUNDLE_PATH = _cfg.get("dep_bundle_path")
@@ -443,6 +445,46 @@ log(f"Phase 2 finished across {len(phase2_results)} parallel escalation/collisio
 
 
 # ===========================================================================
+# PHASE 2.5 (V14.2): Wave-2 Compositional Socratic Escalation & Patch-Bypass Self-Play
+# ===========================================================================
+phase2_5_results = []
+wave2_targets_bundle = {}
+if ENABLE_WAVE2:
+    phase("Phase 2.5: Wave-2 Compositional Socratic Escalation & Patch-Bypass Self-Play")
+    w2_out_win = Path(MANIFOLD_DIR) / "artifacts" / "wave2_targets.json"
+    w2_out_wsl = _to_wsl_path(str(w2_out_win))
+    await _run_wsl_continuum(
+        f"wave2-targets --manifold '{WSL_MANIFOLD}' --target '{TARGET_NAME}' "
+        f"--snapshot '{WSL_SNAPSHOT}' --max-workers {MAX_WAVE2_WORKERS} --out '{w2_out_wsl}'",
+        "Mine Wave-2 patch-self-play, blackboard collision, and unsampled-axis targets",
+        module="algevm",
+    )
+    if w2_out_win.exists():
+        wave2_targets_bundle = json.loads(w2_out_win.read_text(encoding="utf-8"))
+    w2_briefs = list(wave2_targets_bundle.get("worker_briefs", []))
+    log(
+        f"Wave-2 miner produced {wave2_targets_bundle.get('target_count', 0)} target(s) "
+        f"across {len(w2_briefs)} parallel Wave-2 worker(s)."
+    )
+
+    if w2_briefs:
+        async def _run_wave2_worker(brief: dict):
+            a_id = str(brief["agent_id"])
+            r_name = str(brief.get("role", "cross_seam_collider"))
+            full_p = (
+                f"{brief['prompt']}\n\n"
+                f"Run all scripts in WSL (`wsl -d {WSL_DISTRO}`) with `PYTHONPATH={WSL_PYTHONPATH}`.\n"
+                f"Use `NeuroSymbolicSession(..., manifold_dir='{WSL_MANIFOLD}', role='{r_name}', agent_id='{a_id}')`.\n"
+                f"Seal `patch_self_play` (`run_patch_bypass_self_play`), `wave2_composition` (`record_wave2_composition`), "
+                f"and receipt-backed `novelty_audit` (`evaluate_mdl_from_receipts`) receipts on disk."
+            )
+            return await agent(full_p, schema=POD_SCHEMA, role=f"Wave-2 Self-Play {a_id}")
+
+        phase2_5_results = await parallel(w2_briefs, _run_wave2_worker)
+        log(f"Phase 2.5 Wave-2 Self-Play finished across {len(phase2_5_results)} worker(s).")
+
+
+# ===========================================================================
 # PHASE 3: Offensive Red-Team Kill-Breaker & Independent Final Witness Certifier (V9.1)
 # ===========================================================================
 phase("Phase 3: Offensive Red-Team Kill-Breaker, Cross-Seam Escalation & V9.1 Strict Gate")
@@ -484,7 +526,8 @@ breaker_prompt = (
     f"via `session.verify_and_gate(...)`, verify an offline Foundry test (`export_and_verify_forge_poc(...)`), and verify "
     f"`python3 -m continuum algevm-gate --manifold '{WSL_MANIFOLD}' --strict --strict-v10 --strict-v11 --strict-v12` passes with zero `V12_2_UNGROUNDED_TOY_Z3_BLOCKED` violations.\n\n"
     f"Phase-1 outputs:\n{p1_digest}\n\n"
-    f"Phase-2 outputs:\n{json.dumps(phase2_results, indent=2)[:12000]}"
+    f"Phase-2 outputs:\n{json.dumps(phase2_results, indent=2)[:10000]}\n\n"
+    f"Phase-2.5 Wave-2 Self-Play outputs:\n{json.dumps(phase2_5_results, indent=2)[:8000]}"
 )
 
 breaker_verdict = await agent(breaker_prompt, schema=BREAKER_SCHEMA, role="Independent Formal Certifier")
@@ -495,12 +538,13 @@ gate_raw = await _run_wsl_continuum(
     "Final V12 Attack-First anti-bypass receipt gate verification",
 )
 
+w2_gate_flag = " --require-wave2" if (ENABLE_WAVE2 and bool(phase2_5_results)) else ""
 steering_gate_raw = await _run_wsl_continuum(
-    f"gate --manifold '{WSL_MANIFOLD}'", "V14 agent-steering gate", module="algevm"
+    f"gate --manifold '{WSL_MANIFOLD}'{w2_gate_flag}", "V14.2 agent-steering & Wave-2 self-play gate", module="algevm"
 )
 
 final_bundle = {
-    "schema": "continuum_v12.swarm_workflow_result.v1",
+    "schema": "continuum_v14_2.swarm_workflow_result.v1",
     "target": TARGET_NAME,
     "manifold_dir": MANIFOLD_DIR,
     "program_min_severity": PROGRAM_MIN_SEVERITY,
@@ -513,6 +557,8 @@ final_bundle = {
     },
     "phase1_mathematicians": phase1_results,
     "phase2_escalation_pod": phase2_results,
+    "phase2_5_wave2_selfplay": phase2_5_results,
+    "wave2_targets": wave2_targets_bundle,
     "phase3_red_team_breaker": breaker_verdict,
     "disk_receipt_audit": _audit_disk_receipts(MANIFOLD_DIR),
     "cli_algevm_gate_output": gate_raw[-4000:],

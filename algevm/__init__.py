@@ -294,11 +294,23 @@ def __getattr__(name: str):
         "GrammarPrimitive",
         "AUDITOR_MECHANISM_GRAMMAR",
         "IRREDUCIBLE_MATH_COMPONENTS",
+        "POSITIVE_MATH_EVIDENCE_STATUSES",
+        "MATH_PROOF_RECEIPT_RULES",
+        "derive_irreducible_math_from_receipts",
+        "TopologyEvidence",
+        "score_topology_moat",
         "MDLNoveltyVerdict",
         "MDLNoveltyGate",
         "StructuralEvidence",
         "StructuralTagDeriver",
         "evaluate_finding_from_structure",
+    }
+    _w2 = {
+        "BypassProbe",
+        "SelfPlayRoundOutcome",
+        "SelfPlayPatchReport",
+        "Wave2CompositionTarget",
+        "CompositionalSelfPlayEngine",
     }
     _w3 = {
         "DeployedInstanceState",
@@ -491,6 +503,9 @@ def __getattr__(name: str):
     if name in _mdl:
         from algevm import mdl_novelty
         return getattr(mdl_novelty, name)
+    if name in _w2:
+        from algevm import wave2_selfplay
+        return getattr(wave2_selfplay, name)
     if name in {"AxisCoverage", "register_axis"}:
         from algevm import coverage
         return getattr(coverage, name)

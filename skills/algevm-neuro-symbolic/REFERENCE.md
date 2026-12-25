@@ -27,7 +27,8 @@ python3 -m continuum algevm-discover --snapshot <SNAP.json> --protocol <NAME> --
 python3 -m continuum algevm-chains --snapshot <SNAP.json> --min-k 2 --max-k 4 --manifold <MANIFOLD_DIR>
 python3 -m continuum algevm-briefs --protocol <NAME> --manifold <MANIFOLD_DIR> --snapshot <SNAP.json> --dep-bundle <DEP.json> --chain-id 1 --min-severity High
 python3 -m continuum algevm-gate --manifold <MANIFOLD_DIR> --strict --strict-v10 --strict-v11 --strict-v12
-PYTHONPATH=<ALGEVM_ROOT> python3 -m algevm gate --manifold <MANIFOLD_DIR>   # all gates + V14 steering
+PYTHONPATH=<ALGEVM_ROOT> python3 -m algevm wave2-targets --manifold <MANIFOLD_DIR> --target <NAME> --out <MANIFOLD_DIR>/artifacts/wave2_targets.json
+PYTHONPATH=<ALGEVM_ROOT> python3 -m algevm gate --manifold <MANIFOLD_DIR> --require-wave2   # all gates + V14.2 steering & Wave-2 self-play
 python3 -m continuum algevm-learn --protocol <NAME> --summary "<concise lessons>" --verified-hits 0
 ```
 
@@ -118,6 +119,21 @@ with AnvilRevmBackend() as revm:          # Real Rust revm (Prague/Cancun + all 
     ro    = sess.probe_readonly_reentrancy(trigger_tx=..., observer_probes=[...])                        # Live Rust revm mid-callback dirty-view distortion detector
     util  = sess.probe_utilization_shock(protocol_addr=..., market_addr=..., market_slot_in_protocol=..., test_calls=[...]) # 100% Morpho/Aave maxWithdraw=0 shock!
     sw    = sess.probe_two_actor_sandwich(label=..., attacker=..., victim=..., value_reader=..., attacker_pre=..., victim_action=..., attacker_post=...)
+    # 7. Continuum V14.2 Wave-2 Compositional Self-Play & Receipt-Backed Dual-Axis MDL
+    from algevm.compounding import CandidatePatch
+    from algevm.mdl_novelty import TopologyEvidence
+    from algevm.wave2_selfplay import BypassProbe
+    sp = sess.run_patch_bypass_self_play(
+        finding_id="F-01", var_domains=..., base_constraints_fn=..., original_breach_fn=...,
+        candidate_patches=[CandidatePatch(...)], bypass_probes=[BypassProbe(...)],
+        secondary_invariant_breaches={...}, prior_receipt_ids=[...],
+    )
+    mdl = sess.evaluate_mdl_from_receipts(
+        finding_id="F-01", description="...",
+        claimed_math_proofs=["patch_survival_self_play_bypass"],
+        evidence_receipt_ids=[sp.receipt_id],
+        topology=TopologyEvidence(external_unscoped_contracts=2, live_clones_enumerated=22, live_storage_or_cadence_required=True),
+    )  # separates `math_moat_tier` from `topology_moat_tier` (`DUAL_MOAT` | `TRUE_MATH_MOAT` | `TOPOLOGY_MOAT_ONLY` | `CROWD_COMPRESSIBLE_HIGH_DUP_RISK`)
     # Cleanliness / fast-kill claims are FORBIDDEN (`V14_CLEANLINESS_CLAIM_FORBIDDEN`):
     # on bounded UNSAT record `HYPOTHESIS_UNSAT_IN_MODEL`, run `challenge_safe_assumption(!A)`, and pivot!
 ```

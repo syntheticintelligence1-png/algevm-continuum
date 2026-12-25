@@ -23,7 +23,7 @@ EVIDENCE_KINDS = {
     "cegar", "induction", "nstep", "judo", "composition", "desync_chain", "self_verify",
     "stoichiometry", "egraph", "chc_spacer", "tropical_accel", "farkas_cliff", "diff_calculus",
     "forge_poc", "shock_probe", "readonly_reentrancy", "compositional_leak", "spec_diff_oracle",
-    "parametric_arming",
+    "parametric_arming", "patch_self_play", "wave2_composition",
 }
 CLOSED_STATUSES = {
     "REFUTED_EXPLOIT",
@@ -56,7 +56,11 @@ def is_payable_witness(rec: dict[str, Any]) -> bool:
     )
 
 
-def steering_violations(valid: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def steering_violations(
+    valid: list[dict[str, Any]],
+    *,
+    require_wave2_selfplay: bool = False,
+) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
 
     def block(code: str, reason: str) -> None:
@@ -168,4 +172,57 @@ def steering_violations(valid: list[dict[str, Any]]) -> list[dict[str, Any]]:
     orphans = sorted(r["receipt_id"] for r in valid if is_payable_witness(r) and r["receipt_id"] not in cited_before)
     if orphans:
         block("V14_FINDING_WITHOUT_CONJECTURE", f"Payable witness(es) {orphans} are not cited by a conjecture posed before them.")
+
+    # V14.2 Receipt-Backed MDL check: NO `novelty_audit` receipt may claim `MOAT_UNIQUE`
+    # on unbacked math string claims or missing/unverified solver receipts!
+    unbacked_mdl: list[str] = []
+    for r in valid:
+        if r.get("kind") != "novelty_audit":
+            continue
+        p = r.get("payload") or {}
+        claims_moat = (str(p.get("tier", "")) == "MOAT_UNIQUE") or bool(p.get("is_moat_unique", False))
+        if not claims_moat:
+            continue
+        is_mdl_v14 = (p.get("mdl_schema") == "algevm.mdl_novelty.v14_2") or ("receipt_backed" in p) or ("unbacked_math_claims" in p)
+        if not is_mdl_v14:
+            continue
+        unbacked_list = list(p.get("unbacked_math_claims") or [])
+        verified_map = p.get("verified_math_receipts") if isinstance(p.get("verified_math_receipts"), dict) else {}
+        missing_refs = [rid for rid in verified_map.values() if str(rid) not in by_id]
+        if unbacked_list or (not bool(p.get("receipt_backed", False))) or (not verified_map) or missing_refs:
+            unbacked_mdl.append(
+                f"{r['receipt_id']} (receipt_backed={p.get('receipt_backed')}, "
+                f"unbacked={unbacked_list}, verified={len(verified_map)}, missing_refs={missing_refs})"
+            )
+    if unbacked_mdl:
+        block(
+            "V14_UNBACKED_MDL_MATH_CLAIM",
+            f"MDL novelty receipt(s) {unbacked_mdl} claimed `MOAT_UNIQUE` without valid SHA-256 solver receipts "
+            "backing every claimed mathematical component. Use `MDLNoveltyGate.evaluate_from_receipts(...)`.",
+        )
+
+    # V14.2 Optional Wave-2 Compositional Self-Play Gate
+    if require_wave2_selfplay:
+        w2_recs = [
+            r
+            for r in valid
+            if (
+                r.get("kind") == "patch_self_play"
+                and bool((r.get("payload") or {}).get("vacuity_checked", False))
+            )
+            or (
+                r.get("kind") == "wave2_composition"
+                and bool(
+                    (r.get("payload") or {}).get("prior_receipt_ids")
+                    or (r.get("payload") or {}).get("contributing_lemmas")
+                )
+            )
+        ]
+        if not w2_recs:
+            block(
+                "V14_WAVE2_SELFPLAY_MISSING",
+                "Wave-2 Compositional Self-Play gate enabled (`--require-wave2`) but zero verified "
+                "`patch_self_play` (vacuity_checked=True) or `wave2_composition` (citing prior Wave-1 receipts/lemmas) "
+                "receipts exist on disk.",
+            )
     return out

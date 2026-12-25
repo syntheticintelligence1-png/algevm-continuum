@@ -1,0 +1,140 @@
+{
+  "schema": "algevm.compiled_detectors.v13",
+  "updated_utc": "2026-12-24T17:16:42.313729+00:00",
+  "detector_count": 6,
+  "detectors": [
+    {
+      "detector_id": "DET-ARCH03-PAIR-ASYM",
+      "source_archetype_id": "ARCH-03",
+      "name": "Paired-Slot Conservation Asymmetry Detector",
+      "pattern_kind": "PAIRED_SLOT_ASYMMETRIC_MUTATION",
+      "core_patch_guards": [
+        "sync_coupled_slot_invariant"
+      ],
+      "core_transition_atoms": [
+        "mutates_slot_a_without_slot_b",
+        "siblings_co_mutate_a_b"
+      ],
+      "predicate_atoms": {
+        "requires_slot_asymmetry": true,
+        "min_written_slots": 1,
+        "min_permissionless_mutators": 2
+      },
+      "priority": "HIGH_SIGNAL",
+      "proven_core_sha256": "seed_arch03_v13",
+      "source_protocol": "GammaSwap/Hydration",
+      "created_utc": "2026-12-24T14:14:47.166497+00:00",
+      "hit_count": 0
+    },
+    {
+      "detector_id": "DET-ARCH07-DIV-SIGN",
+      "source_archetype_id": "ARCH-07",
+      "name": "Division-Coupled Inverse & Post-Invariant Asymmetry Detector",
+      "pattern_kind": "UNCHECKED_DIVISION_OUTPUT_COUPLING",
+      "core_patch_guards": [
+        "domain_sign_guard_and_post_invariant"
+      ],
+      "core_transition_atoms": [
+        "division_output_writes_storage"
+      ],
+      "predicate_atoms": {
+        "requires_div_ops": true,
+        "min_div_ops": 1,
+        "min_written_slots": 1
+      },
+      "priority": "HIGH_SIGNAL",
+      "proven_core_sha256": "seed_arch07_v13",
+      "source_protocol": "Hydration",
+      "created_utc": "2026-12-24T14:14:47.166497+00:00",
+      "hit_count": 0
+    },
+    {
+      "detector_id": "DET-ARCH09-MONO-ROLLBACK",
+      "source_archetype_id": "ARCH-09",
+      "name": "Monotone Guard vs. Sibling Slot Rollback Detector",
+      "pattern_kind": "MONOTONE_GUARD_SIBLING_ROLLBACK",
+      "core_patch_guards": [
+        "check_irreversible_marker_not_resettable_slot"
+      ],
+      "core_transition_atoms": [
+        "guard_reads_slot_eq_const",
+        "sibling_decrements_or_resets_slot"
+      ],
+      "predicate_atoms": {
+        "requires_sibling_decrement": true,
+        "requires_guard_on_written_slot": true,
+        "min_permissionless_mutators": 2
+      },
+      "priority": "CRITICAL_SIGNAL",
+      "proven_core_sha256": "seed_arch09_v13",
+      "source_protocol": "Hydration",
+      "created_utc": "2026-12-24T14:14:47.166497+00:00",
+      "hit_count": 0
+    },
+    {
+      "detector_id": "DET-ARCH10-EXTCALL-MUT",
+      "source_archetype_id": "ARCH-10",
+      "name": "Unexempted External-Call + State Mutation Coupling Detector",
+      "pattern_kind": "ATOMIC_EXTCALL_MUTATION_HOOK_GAP",
+      "core_patch_guards": [
+        "atomic_hook_exemption_or_cei_lock"
+      ],
+      "core_transition_atoms": [
+        "permissionless_ext_call",
+        "mutates_coupled_storage"
+      ],
+      "predicate_atoms": {
+        "requires_ext_calls": true,
+        "min_written_slots": 1
+      },
+      "priority": "HIGH_SIGNAL",
+      "proven_core_sha256": "seed_arch10_v13",
+      "source_protocol": "Hydration/Origin",
+      "created_utc": "2026-12-24T14:14:47.166497+00:00",
+      "hit_count": 0
+    },
+    {
+      "detector_id": "DET-ARCH-ENZ-ARB01-FLOOR-ADD-NONCOMM-DB842179",
+      "source_archetype_id": "ARCH-ENZ-ARB01-FLOOR-ADD-NONCOMM",
+      "name": "Floor-Before-Add Credit Valuation Non-Commutativity with Uncapped Repayment Accumulator",
+      "pattern_kind": "GENERAL_STRUCTURAL_CONJUNCTION",
+      "core_patch_guards": [
+        "cap_repay_credit_at_face_value_and_block_neg_delta_borrow"
+      ],
+      "core_transition_atoms": [],
+      "predicate_atoms": {
+        "requires_floor_before_add": true,
+        "uncapped_repay_accumulator": true,
+        "cross_contract_gav_consumer": "ComptrollerLib.calcGav",
+        "min_permissionless_mutators": 1
+      },
+      "priority": "HIGH_SIGNAL",
+      "proven_core_sha256": "db842179f75211dc477b35e373c3a17081d4e10df9337ac910e51c7518dae2f8",
+      "source_protocol": "Enzyme Blue (ArbitraryLoanPositionLib + ArbitraryLoanTotalNominalDeltaOracleModule)",
+      "created_utc": "2026-12-24T16:59:35.939560+00:00",
+      "hit_count": 0
+    },
+    {
+      "detector_id": "DET-ARCH-ENZ-H1-EIP150-MULTIFRAME-TRYCATCH-B26CAB09",
+      "source_archetype_id": "ARCH-ENZ-H1-EIP150-MULTIFRAME-TRYCATCH",
+      "name": "Nested EIP-150 63/64 Multi-Frame Gas Amplification Across Unguarded Try/Catch Fee Hook",
+      "pattern_kind": "GENERAL_STRUCTURAL_CONJUNCTION",
+      "core_patch_guards": [
+        "empty_revert_min_remaining_ratio_25pct"
+      ],
+      "core_transition_atoms": [],
+      "predicate_atoms": {
+        "try_catch_with_empty_reason_continuation": true,
+        "nested_call_depth_ge": 5,
+        "dynamic_portfolio_valuation_inside_try": "ComptrollerLib.calcGav",
+        "auto_protocol_fee_buyback_disabled": true,
+        "min_permissionless_mutators": 1
+      },
+      "priority": "HIGH_SIGNAL",
+      "proven_core_sha256": "b26cab09c352e6a6dd523b607553a4a74d177c3336323db40820ebd77894938f",
+      "source_protocol": "Enzyme Blue (ComptrollerLib + FeeManager + ValueInterpreter)",
+      "created_utc": "2026-12-24T17:16:42.312748+00:00",
+      "hit_count": 0
+    }
+  ]
+}

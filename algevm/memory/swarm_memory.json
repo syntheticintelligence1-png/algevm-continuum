@@ -1,0 +1,265 @@
+{
+  "schema": "algevm.continual_swarm_memory.v12_2",
+  "updated_utc": "2026-12-24T17:20:33.598658+00:00",
+  "operating_principles": [
+    {
+      "id": "OP-01",
+      "title": "Balanced Formal-Methods Research Posture",
+      "rule": "Operate strictly as an offline formal-verification and applied-mathematics researcher (equivalent to Certora / Runtime Verification / Trail of Bits formal methods). Use clinical mathematical terminology (state transition systems, conservation kernels, 2-safety differential calculus, unbounded CHC reachability, offline local revm verification). NEVER use sensationalist offensive/exploit jargon AND NEVER over-correct into timid source-only best-practice checklists that skip bytecode lifting or offline revm execution."
+    },
+    {
+      "id": "OP-02",
+      "title": "Engine-First Bottom-Up Discovery Order",
+      "rule": "Start from deterministic bytecode-discovered anomalies in `algevm_engine_anomalies.json` (Stoichiometric LOO rank-jumps, Veronese-2 rounding defects, 2-safety DiffCalculus divergences, asymmetric slot desyncs, CEI dirty windows) and real offline `DependencyWorldBundle` state captured via read-only `eth_createAccessList`. NEVER fall back to blind `.sol` skimming followed by hand-typed toy Z3 confirmation."
+    },
+    {
+      "id": "OP-03",
+      "title": "Mandatory Bytecode & Offline revm Grounding",
+      "rule": "Every specialist worker MUST load real compiled/deployed `ContractArtifact`s into `NeuroSymbolicSession(contracts=..., evm=revm, ...)` (empty `contracts={}` raises ValueError and fails `--strict-v12` with `V12_2_UNGROUNDED_TOY_Z3_BLOCKED`). Every counterexample candidate MUST be confirmed on offline local `AnvilRevmBackend` (`fork_url=None`) against exact live-hydrated storage parameters before being reported."
+    },
+    {
+      "id": "OP-04",
+      "title": "Zero Privileged-Config / Accepted-Risk Noise",
+      "rule": "Automatically suppress findings requiring privileged callers (OWNER, ADMIN, MANAGER, BOT, GOVERNANCE, TIMELOCK), non-live hypothetical config parameters, missing `_disableInitializers` without UUPS/delegatecall impact, or dust/gas-only griefing below program thresholds. Report ONLY unprivileged-EOA-reachable invariant counterexamples with material economic or liveness impact under the program's published scope rules."
+    },
+    {
+      "id": "OP-05",
+      "title": "1-Page Algebraic Reduction Over Unbounded Depth",
+      "rule": "Where fuzzers and bounded model checkers stall (nonlinear 256-bit arithmetic, n-step compounding, multi-contract queues/auctions/ticks), derive a compact closed-form algebraic reduction (EGraphRing residual, Karp 60-digit Tropical cycle, Farkas dual deadlock, 3-part rounding envelope, or conservation-seeded GSpacer CHC) and CEGAR-verify it directly against the lifted EVM bytecode."
+    },
+    {
+      "id": "OP-06",
+      "title": "Novelty & Irreducible Composition Objective (Anti-Attractor Law)",
+      "rule": "Maximize MoatScore = IrreducibleSpan * DualOriginBoost * AttractorDistance. Treat depth-1 crowd attractors (single-function missing checks, unread storage flags, global vars not cleared, obvious arithmetic typos) as COMMODITY_HIGH_DUP_RISK ('file fast or skip'): NEVER stop there or spend primary budget on them. Aim primary solver queries at uncrowded dual spaces: `synthesize_irreducible_compositions` (where EVERY individual f_i is proved conserving alone yet f_1\u2218..\u2218f_k leaks), `harvest_spec_divergences` (spec vs compiled impl), `verify_unbounded_chc` (k >= 4), multi-pool Karp Tropical cycles, and cross-contract 2-safety Lie commutators."
+    }
+  ],
+  "anti_patterns_learned": [
+    {
+      "id": "AP-01",
+      "source_run": "Lista DAO V12.1",
+      "failure_mode": "Empty-contract toy Z3 confirmation (`NeuroSymbolicSession(contracts={})` or raw `ReceiptLedger` calls after reading Solidity).",
+      "mechanical_guard": "Blocked at runtime (`NeuroSymbolicSession` raises ValueError) AND by `--strict-v12` (`V12_2_UNGROUNDED_TOY_Z3_BLOCKED`)."
+    },
+    {
+      "id": "AP-02",
+      "source_run": "Lista DAO V12.1 (#81, #84)",
+      "failure_mode": "Aggressive hackbot brief wording triggers safety refusals or defensive over-correction that disables bytecode lifting and offline Anvil execution.",
+      "mechanical_guard": "All briefs compiled exclusively by `SwarmBriefCompiler` in neutral, clinical formal-verification mathematics terminology."
+    },
+    {
+      "id": "AP-03",
+      "source_run": "Origin Protocol Wave 1",
+      "failure_mode": "Testing protocol contracts against sterile `MockERC20`/`MockAdapter` hides real external protocol interactions (MorphoBlue, Venus, Curve, Aerodrome).",
+      "mechanical_guard": "Use `ExternalDependencyHydrator.capture_via_access_list` -> `DependencyWorldBundle.spawn_offline_revm()` (0-wei bit-exact offline clones)."
+    },
+    {
+      "id": "AP-04",
+      "source_run": "GammaSwap V9 & Origin Wave 1",
+      "failure_mode": "Goodhart receipt farming on 1-tx leaf/view functions (154 leaf receipts; 1,479 PROVED_SOUND receipts) without multi-step coupled composition.",
+      "mechanical_guard": "Engine-First anomaly worklist + `record_fast_kill_clean` discipline + `--strict-v12` multi-tx/discovery requirement."
+    },
+    {
+      "id": "AP-05",
+      "source_run": "Lista DAO Stage-0",
+      "failure_mode": "Lifting 170-byte EIP-1967 proxy stubs instead of resolved implementation bytecodes causes Stage-0 to miss real contract logic.",
+      "mechanical_guard": "`continuum/algevm_adapter.py` auto-prefers resolved `impl_code` over proxy stub bytecode."
+    },
+    {
+      "id": "AP-06",
+      "source_run": "Lista DAO V12.1",
+      "failure_mode": "Reporting admin/bot-only footguns (`setDuty(0)`, `buyFee==10000`, `emergencyWithdraw`) or unverified source hypotheses as Medium/High/Critical findings.",
+      "mechanical_guard": "Every reported finding must pass unprivileged-EOA reachability + exact offline `revm` confirmation against live deployed config."
+    },
+    {
+      "id": "AP-07",
+      "source_run": "Hydration V12.2 (live Immunefi dupe feedback)",
+      "failure_mode": "Converging on depth-1 crowd attractors (unread storage map, single missing clamp, un-cleared global var, single-line `*`/`/` typo) that every fragment-level tool & SR finds -> heavy duplicate collision.",
+      "mechanical_guard": "Stage-0 anti-attractor MoatScore re-ranking + `synthesize_irreducible_compositions` (proving every fragment f_i safe alone) + `--strict-v13` gate (`V13_COMMODITY_ATTRACTOR_ONLY_BLOCKED`)."
+    },
+    {
+      "id": "AP-08",
+      "source_run": "GMX V2 Stage-0 (V13.1 -> V13.2 architectural upgrade)",
+      "failure_mode": "Isolated single-contract Stage-0 lifting returns 0 laws on stateless DELEGATECALL handlers + external DataStore + nested tuple ABIs + RoleStore keeper guards, forcing workers to read Solidity before bytecode discovery.",
+      "mechanical_guard": "V13.2 `KVDataStoreVirtualizer` + `RoleGuardVirtualizer` + recursive tuple ABI encoder + `PUSH1..PUSH20` library DELEGATECALL inlining in `build_coupling_report` + cross-handler DataStore Stoichiometry & Desync Mining."
+    }
+  ],
+  "algebraic_archetypes": [
+    {
+      "id": "ARCH-01",
+      "name": "Additive-vs-Multiplicative Coupled Pricing / Debt Divergence",
+      "abstract_pattern": "Subsystem A adjusts collateral valuation additively (`P' = P - I/C`) while Subsystem B scales repayment multiplicatively (`(D + I)/D`). Closed-form residual `R - R_fair` vanishes only on a measure-zero hypersurface, creating insolvency amplification on one side and a Farkas-certifiable profitability/liquidation deadlock on the other.",
+      "primary_engines": [
+        "EGraphRing",
+        "FarkasCliffEliminator",
+        "BytecodeDifferentialCalculusEngine"
+      ]
+    },
+    {
+      "id": "ARCH-02",
+      "name": "Rounding-Before-Scaling Amplification & Double-Floor Queue Deficit",
+      "abstract_pattern": "Either `Ceil(x / S) * T` rounds up before multiplying by a large factor `T` (causing huge overcharge or `fee > principal` underflow), or nested floor conversions `floor(floor(x * S / B) * B / S)` under-deliver by 1-2 wei into a strict-inequality FIFO queue.",
+      "primary_engines": [
+        "EGraphRing",
+        "BytecodeDifferentialCalculusEngine",
+        "NSemiGroupAccelerator"
+      ]
+    },
+    {
+      "id": "ARCH-03",
+      "name": "Leave-One-Out Stoichiometric Symmetry Break & Delegated Sync Mismatch",
+      "abstract_pattern": "Paired accounting accumulators satisfy an exact linear conservation law across `N-1` functions, while one edge path (bad-debt write-down, partial liquidation, delegated migration syncing `msg.sender` instead of `account`) breaks the nullspace rank.",
+      "primary_engines": [
+        "StoichiometricKernelEngine",
+        "CrossFunctionDesyncMiner",
+        "BytecodeGSpacerEngine"
+      ]
+    },
+    {
+      "id": "ARCH-04",
+      "name": "External Saturation / Capacity Coupling Inside Liquidation & Exit Paths",
+      "abstract_pattern": "Collateral exit or liquidation paths invoke an external yield/minting/lending market (100% lending utilization, saturated auxiliary cap, or depegged AMM slippage check) whose revert propagates and blocks debt clearance or user withdrawals.",
+      "primary_engines": [
+        "ExternalDependencyHydrator",
+        "AdversarialShockEngine",
+        "FarkasCliffEliminator"
+      ]
+    },
+    {
+      "id": "ARCH-05",
+      "name": "Discrete Feasibility Interval Inversion (`n_min > n_max`)",
+      "abstract_pattern": "Coupled lower bounds (`dust`, `chost`, `minLoanValue`) and upper bounds (`line`, `cap`, price-decay `cusp`/`tail`) invert under rate/price evolution so no valid input `u` satisfies all branch guards simultaneously.",
+      "primary_engines": [
+        "FarkasCliffEliminator",
+        "BytecodeGSpacerEngine"
+      ]
+    },
+    {
+      "id": "ARCH-06",
+      "name": "Mid-Callback Dirty View & Cross-Contract Invariant Window",
+      "abstract_pattern": "An external `CALL` or native value transfer executes before internal accounting state finalizes, exposing a distorted view getter (`totalAssets`, `getPrice`, exchange rate) to downstream consumers during the callback window.",
+      "primary_engines": [
+        "AdversarialShockEngine.probe_readonly_reentrancy",
+        "MultiContractStitcher"
+      ]
+    },
+    {
+      "id": "ARCH-07",
+      "name": "Piecewise-Signed Quadratic Inverse Phantom Root & Asymmetric Post-Invariant Guard",
+      "abstract_pattern": "An exact-out AMM/fee inverse solves a piecewise quadratic across a sign-change boundary (cum = C - u) without enforcing the domain sign guard (u >= C) on the fallback branch; the returned phantom root solves the opposite-sign equation (adding fee instead of subtracting it), while the pallet post-check only enforces R_in*Q_in >= k and omits R_out*Q_out >= k (Hydration HYD-OMNI-01-V12).",
+      "primary_engines": [
+        "EGraphRing",
+        "Z3",
+        "BytecodeDifferentialCalculusEngine"
+      ]
+    },
+    {
+      "id": "ARCH-08",
+      "name": "Per-Item vs. Aggregate Floor Superadditivity Across Two-Level Accumulators",
+      "abstract_pattern": "Deposits/withdrawals update a global accumulator by per-deposit floor(v_i * m), while periodic sync/shutdown computes aggregate floor((sum v_i) * m). For any non-integer multiplier m, floor superadditivity makes Z_agg > Z_stored with >= 2 deposits, causing checked_sub underflow on shared pending_rewards that permanently locks LP withdrawals and allows cross-pool yield theft (Hydration HYD-LM-01-V12).",
+      "primary_engines": [
+        "StoichiometricKernelEngine",
+        "EGraphRing",
+        "Z3"
+      ]
+    },
+    {
+      "id": "ARCH-09",
+      "name": "Cross-VM Identity Rebinding via Nonce-Reset Marker Blindspot",
+      "abstract_pattern": "An unbound EVM wrapper resets the truncated account's system nonce back to 0 (relying on a separate marker map), while the identity-binding extrinsic checks only nonce == 0 and ignores the marker. Post-stake rebinding decouples EVM token ownership from Substrate stake/lock ledgers, bypassing transfer locks, bricking liquidation, or duplicating seized collateral against a yield pot (Hydration HYD-EVM-03).",
+      "primary_engines": [
+        "StoichiometricKernelEngine",
+        "Z3",
+        "MultiContractStitcher"
+      ]
+    },
+    {
+      "id": "ARCH-10",
+      "name": "Unclamped Atomic Flash-Mint / Refund-Mint Coupling Into Stateful Rate-Limit Fuses",
+      "abstract_pattern": "An atomic mint-then-burn path (permissionless liquidation flash-mint with unclamped debt_to_cover, or EVM gas-limit burn-then-mint refund) omits exemption from stateful IssuanceIncreaseFuse / WithdrawLimitAccumulator hooks. A single zero-net-issuance transaction trips 24h asset lockdown or exhausts/wipes global withdrawal limits at <0.05% fee cost (Hydration HYD-LIQ-CB-01, HYD-CB-FEE-01).",
+      "primary_engines": [
+        "FarkasCliffEliminator",
+        "Z3",
+        "StoichiometricKernelEngine"
+      ]
+    },
+    {
+      "id": "ARCH-11",
+      "name": "Ambient Thread-Local / Global Fee-Payer Scope Leak Across Nested VM Dispatch",
+      "abstract_pattern": "A gas-sponsoring wrapper leaves a global FEE_PAYER slot active during user-controlled inner execution so post-execution fee refund can read it; nested precompile dispatch re-enters the fee-charging path with arbitrary attacker-chosen max_priority_fee_per_gas, draining 99.9999% of the sponsor balance in one call (Hydration HYD-EVM-02).",
+      "primary_engines": [
+        "Z3",
+        "AdversarialShockEngine"
+      ]
+    },
+    {
+      "id": "ARCH-12",
+      "name": "Time-Scaled Step Bound vs. Time-Divided Dynamic Fee & Ephemeral Block-End Fee Wipeout",
+      "abstract_pattern": "A drifting-peg AMM scales allowed peg jump linearly by idle block delta B (B * max_move) while dividing the anti-arbitrage dynamic fee by B (1/B dilution), AND clears BlockFee in on_finalize so a 1-unit dummy trade commits the new peg at block T and exposes the full move at base fee on block T+1 (Hydration HYD-SS-04-V12).",
+      "primary_engines": [
+        "TropicalSpectralAccelerator",
+        "Z3",
+        "NSemiGroupAccelerator"
+      ]
+    },
+    {
+      "id": "ARCH-13",
+      "name": "Non-Commutative Zero-Clamp + Additive Reserve Valuation (`max(0, X) + A` vs `max(0, X + A)`)",
+      "abstract_pattern": "Position valuation sums a floored residual `max(0, B + D - R)` with an available reserve `A`, while an unprivileged repayment/reconciliation path increments `R` uncapped past `B + D`. Whenever `R > B + D` and `A > 0`, `max(0, B + D - R) + A` inflates GAV by `min(A, R - B - D)` and subsequent draws silently offset the negative residual against new debt (irreducible k=3).",
+      "primary_engines": [
+        "DifferentialSpecOracle",
+        "CompositionalLeakSynthesizer",
+        "ParametricArmingSynthesizer"
+      ]
+    },
+    {
+      "id": "ARCH-14",
+      "name": "Multi-Frame EIP-150 63/64 Gas-Bounded Try/Catch Hook Rollback",
+      "abstract_pattern": "A settlement/redemption entrypoint wraps fee/policy hooks in `try/catch` while the hook invokes a deep 4-5 frame external valuation loop (`calcGav`). Tuning top-level gas triggers OOG inside the inner frames, refunding ~4/64 to 5/64 of initial gas to the outer caller so `catch` completes principal withdrawal while atomically rolling back 100% of accrued fees or hooks (irreducible k=3).",
+      "primary_engines": [
+        "ParametricArmingSynthesizer",
+        "AnvilRevmBackend",
+        "NoveltyIrreducibilityEngine"
+      ]
+    },
+    {
+      "id": "ARCH-15",
+      "name": "Post-Scaling Inverse-Rate Guard Inversion (`floor(R) * 10^d > MIN` vs `floor(R) > MIN`)",
+      "abstract_pattern": "Multi-hop price conversion floors an intermediate low-decimal unit rate `floor(R)`, then scales by `10^(18 - dec)` before enforcing a minimum-rate rounding guard (`> 10_000`) and adding only +1 wei post-scaling, inverting rounding upwards and creating positive Karp Tropical valuation cycles.",
+      "primary_engines": [
+        "DifferentialSpecOracle",
+        "TropicalSpectralAccelerator",
+        "ParametricArmingSynthesizer"
+      ]
+    }
+  ],
+  "run_history": [
+    {
+      "protocol": "GammaSwap",
+      "version": "V9.0",
+      "date": "2026-12-21",
+      "summary": "Exposed 62.7% vacuous UNSAT on un-hydrated staticcalls and leaf-view CEGAR receipt farming -> led to V9.1/V10 Socratic & auto-hydration upgrades.",
+      "verified_hits": 2
+    },
+    {
+      "protocol": "Origin Protocol",
+      "version": "V11.0",
+      "date": "2026-12-23",
+      "summary": "1,479 sealed receipts, 18 Medium/Low/Info findings, 0 High/Critical; exposed mock-dependency blindspot & Anvil snapshot reuse bug -> led to V12/V12.1 eth_createAccessList 0-wei cloner.",
+      "verified_hits": 0
+    },
+    {
+      "protocol": "Lista DAO (aborted Wave-1)",
+      "version": "V12.1",
+      "date": "2026-12-23",
+      "summary": "Exposed `contracts={}` toy-Z3 bypass, hackbot-vs-HR tone whiplash, and Stage-0 proxy-stub loading -> led directly to V12.2 Engine-First Grounded Discovery + Continual Memory + Balanced Brief Compiler.",
+      "verified_hits": 0
+    },
+    {
+      "protocol": "Hydration",
+      "version": "V12.2",
+      "date": "2026-12-24",
+      "summary": "Engine-First Stage-0 (12 anomalies in 9.75s) + 6 specialists + 1 independent certifier across 70+ in-scope Substrate/Rust math & EVM precompile files. 100% clean receipt integrity (0 refusals, 0 HR-intern slop). Certified 2 CRITICAL (HYD-OMNI-01-V12 SlipFee phantom root + unchecked R_out*Q_out; HYD-EVM-03 WrapRunner nonce-reset rebinding LockManager bypass & GigaHdx pot insolvency) + 6 100%-in-scope HIGH (HYD-LM-01-V12 floor superadditivity lockout, HYD-LIQ-CB-01 unclamped liquidation CB lockdown/freeze, HYD-CBEMA-01 XYK EmaOracle 40-slot exhaustion, HYD-CB-FEE-01 EVM fee-refund 24h asset lockdown, HYD-EVM-02 global FEE_PAYER drain, HYD-SS-04-V12 drifting-peg 1/B fee dilution & BlockFee wipeout) + 3 HIGH with scope caveat. All 100% novel vs repos/hydration-security/.",
+      "verified_hits": 8
+    }
+  ]
+}

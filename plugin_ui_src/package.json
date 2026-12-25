@@ -1,0 +1,12 @@
+{
+  "name": "algevm-console-ui",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "latest"
+  },
+  "devDependencies": {
+    "esbuild": "latest"
+  }
+}

@@ -27,6 +27,7 @@ from typing import Any
 
 import z3
 
+from algevm.bytecode_structure import _ast_contains
 from algevm.compiler import abi_encode, mapping_slot
 from algevm.concrete_evm import ConcreteEVM
 from algevm.reducers import (
@@ -43,6 +44,13 @@ from algevm.types import ContractArtifact, FunctionSummary, MASK160
 
 
 DEFAULT_PROBE_EOA = 0x000000000000000000000000A77AC00000000000000000000000000000000001 & MASK160
+
+
+def _depends_on_block_time(ps: Any) -> bool:
+    """True if the path guards on the block timestamp or stores a value derived from it."""
+    exprs = [g.expr for g in ps.guards]
+    exprs += [z3.simplify(z3.Select(ps.storage_out, slot)) for slot in ps.written_slots]
+    return any(_ast_contains(e, [ps.timestamp_sym]) for e in exprs)
 
 
 @dataclass
@@ -361,11 +369,7 @@ class SeamAuditor:
             accruers: list[tuple[int, ContractArtifact, str, FunctionSummary]] = []
             for addr, art, fkey, fs, cc in mutable_fns:
                 if len(art.arg_types(fs.selector)) == 0:
-                    uses_ts = any(
-                        any("_timestamp" in str(g.expr) for g in ps.guards)
-                        for ps in fs.success_paths
-                    )
-                    if uses_ts:
+                    if any(_depends_on_block_time(ps) for ps in fs.success_paths):
                         accruers.append((addr, art, fkey, fs))
 
             for acc_addr, acc_art, acc_key, _acc_fs in accruers:

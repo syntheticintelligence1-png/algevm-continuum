@@ -1,0 +1,70 @@
+{
+  "entries": [
+    {
+      "finding_id": "HYD-EVM-03",
+      "grammar_tokens": 1,
+      "k_irred": 1,
+      "live_armed_instances": 1,
+      "mdl_bits": 3.3,
+      "notes": "Single unread storage map MarkedEvmAccounts; depth-1 crowd attractor.",
+      "outcome": "DUP_CLOSED",
+      "patch_locality_guards": 1,
+      "payout_usd": 0.0,
+      "predicted_payable": true,
+      "predicted_tier": "MOAT_UNIQUE",
+      "protocol": "hydration",
+      "setup_unprivileged": true,
+      "timestamp": 1798162014.9952862
+    },
+    {
+      "finding_id": "HYD-SS-04-V12",
+      "grammar_tokens": 1,
+      "k_irred": 1,
+      "live_armed_instances": 1,
+      "mdl_bits": 3.3,
+      "notes": "Single-line arithmetic typo (* B vs / B).",
+      "outcome": "DUP_CLOSED",
+      "patch_locality_guards": 1,
+      "payout_usd": 0.0,
+      "predicted_payable": true,
+      "predicted_tier": "MOAT_UNIQUE",
+      "protocol": "hydration",
+      "setup_unprivileged": true,
+      "timestamp": 1798162014.995289
+    },
+    {
+      "finding_id": "ENZ-SEAM1-H1",
+      "grammar_tokens": 2,
+      "k_irred": 3,
+      "live_armed_instances": 1,
+      "mdl_bits": 6.6,
+      "notes": "Immunefi duplicate #95982: deep-proof (k_irred=3) yet shallow-concept (gas-grief o fee-skip) fixed by 1 gasleft() guard.",
+      "outcome": "DUP_CLOSED",
+      "patch_locality_guards": 1,
+      "payout_usd": 0.0,
+      "predicted_payable": true,
+      "predicted_tier": "MOAT_UNIQUE",
+      "protocol": "enzymefinance",
+      "setup_unprivileged": true,
+      "timestamp": 1798162014.995291
+    },
+    {
+      "finding_id": "ENZ-ARB-01",
+      "grammar_tokens": 4,
+      "k_irred": 3,
+      "live_armed_instances": 0,
+      "mdl_bits": 14.5,
+      "notes": "Genuine algebraic non-commutativity, but 0 live-armed instances on mainnet (26 ArbitraryLoan positions, 0 armed) and privileged tranche reload.",
+      "outcome": "UNARMED_LIVE",
+      "patch_locality_guards": 2,
+      "payout_usd": 0.0,
+      "predicted_payable": true,
+      "predicted_tier": "MOAT_UNIQUE",
+      "protocol": "enzymefinance",
+      "setup_unprivileged": false,
+      "timestamp": 1798162014.9952924
+    }
+  ],
+  "schema": "algevm.calibration_ledger.v14",
+  "updated_at": 1798162014.9953344
+}

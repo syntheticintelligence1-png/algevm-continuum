@@ -44,7 +44,13 @@ from algevm.kv_store import (
 from algevm.novelty_objective import MOAT_TIER_ORDER, NoveltyIrreducibilityEngine
 from algevm.receipts import ReceiptLedger
 from algevm.shock_engine import scan_high_impact_sinks
+from algevm.mdl_novelty import MDLNoveltyGate
 from algevm.stitcher import MultiContractStitcher, SeamReport
+from algevm.wall3_oracle import (
+    DeployedInstanceState,
+    Wall3LiveReachabilityOracle,
+    classify_caller_role_from_guards,
+)
 from algevm.stoichiometry import StoichiometricKernelEngine
 from algevm.types import ContractArtifact, MASK160
 
@@ -195,6 +201,7 @@ class EngineFirstDiscoveryPipeline:
         role: str = "stage0_compiler",
         agent_id: str = "engine-discovery-01",
         sym_kwargs: dict[str, Any] | None = None,
+        mdl_gate: Any = None,
     ) -> None:
         if not contracts:
             raise ValueError("EngineFirstDiscoveryPipeline requires non-empty real compiled/deployed `contracts`.")
@@ -207,6 +214,7 @@ class EngineFirstDiscoveryPipeline:
         self.role = role
         self.agent_id = agent_id
         self.sym_kwargs = dict(sym_kwargs or {"max_paths": 8, "max_steps": 3500, "max_loop_unroll": 2})
+        self.mdl_gate = mdl_gate
 
     def run(
         self,
@@ -322,6 +330,7 @@ class EngineFirstDiscoveryPipeline:
             oracle_virt=auto_ov if auto_ov.oracles else None,
         )
 
+        mdl_gate = self.mdl_gate or MDLNoveltyGate()
         anomalies: list[EngineAnomaly] = []
         conservation_laws: list[dict[str, Any]] = []
         diagnostics: list[str] = []
@@ -434,44 +443,6 @@ class EngineFirstDiscoveryPipeline:
                     )
             except Exception:
                 pass
-
-            # 2b-struct. Derive structural tags (caught-call / CEI / access-gap) for every lifted
-            # selector straight from the symbolic summaries, so a swarm worker starts from the
-            # structural shape too. Uses the lifter rather than opcode patterns: a "caught" call
-            # is one where a SUCCEEDED path is still satisfiable with the call's `ok_sym` false,
-            # which is a semantic test and therefore identical across solc and solar codegen.
-            try:
-                from algevm.bytecode_structure import derive_structural_evidence_from_summary
-                from algevm.mdl_novelty import StructuralTagDeriver
-                for fn_key, fs in sr.functions.items():
-                    if fs.contract != art.name:
-                        continue
-                    cc = sr.caller_classes.get(fn_key, "")
-                    ev = derive_structural_evidence_from_summary(fs, caller_class=cc)
-                    if not (ev.has_caught_call or ev.external_call_before_state_write):
-                        continue
-                    tags = StructuralTagDeriver.derive(ev)
-                    if not tags:
-                        continue
-                    anomalies.append(
-                        EngineAnomaly(
-                            anomaly_id=_next_id("STRUCT"),
-                            kind="STRUCTURAL_CAUGHT_CALL" if ev.has_caught_call else "STRUCTURAL_CEI",
-                            priority="HIGH_SIGNAL" if ev.has_caught_call else "MEDIUM_SIGNAL",
-                            contract=art.name,
-                            address=hex(addr),
-                            bytecode_sha256=bsha,
-                            functions=[fs.signature],
-                            concrete_verified=False,
-                            math_summary=(
-                                f"Lifter-derived structural tags for `{fs.signature}`: {tags} "
-                                f"(caller_class={cc or 'UNKNOWN'}, swallows_revert_data={ev.swallows_empty_revert})"
-                            ),
-                            details={"selector": "0x" + fs.selector, "structural_tags": tags, "caller_class": cc},
-                        )
-                    )
-            except Exception as exc:
-                diagnostics.append(f"{art.name}: structural scan skipped ({type(exc).__name__}: {exc})")
 
             # 2c. CEI Dirty Windows (external call preceding real non-ReentrancyGuard SSTORE/KV-write in bytecode)
             from algevm.induction import _is_reentrancy_lock_noop
@@ -650,6 +621,156 @@ class EngineFirstDiscoveryPipeline:
                 except Exception:
                     pass
 
+        # 2b-struct (post-pass): derive the structural shape of every lifted selector from
+        # the symbolic summaries, then run BOTH outward gates on it. This runs after all
+        # contracts are lifted so a swallowed callee can be resolved across the protocol.
+        _art_by_name = {c.name: c for c in world_contracts.values()}
+        # 2b-struct. Derive structural tags (caught-call / CEI / access-gap) for every lifted
+        # selector straight from the symbolic summaries, so a swarm worker starts from the
+        # structural shape too. Uses the lifter rather than opcode patterns: a "caught" call
+        # is one where a SUCCEEDED path is still satisfiable with the call's `ok_sym` false,
+        # which is a semantic test and therefore identical across solc and solar codegen.
+        try:
+            from algevm.bytecode_structure import (
+                derive_guard_evidence_from_summary,
+                derive_structural_evidence_from_summary,
+            )
+            from algevm.mdl_novelty import StructuralTagDeriver, evaluate_finding_from_structure
+            from algevm.sym_evm import as_int as _as_int_g, fold_concrete_keccak as _fck_g
+
+            def _slot_ints(sym_slots) -> set[int]:
+                out: set[int] = set()
+                for sl in (sym_slots or []):
+                    v = _as_int_g(_fck_g(sl))
+                    if v is not None and v < (1 << 32):
+                        out.add(int(v))
+                return out
+
+            # Slots that SOME function in this contract gates on msg.sender. An open
+            # entrypoint writing one of these is an access asymmetry; without the
+            # comparison, "permissionless and writes" is every deposit() ever written.
+            gated_by_contract: dict[str, set[int]] = {}
+            for _k, _fs in joint_functions.items():
+                if joint_caller_classes.get(_k, "") == "PERMISSIONLESS_EOA":
+                    continue
+                for _ps in _fs.success_paths:
+                    gated_by_contract.setdefault(_fs.contract, set()).update(_slot_ints(_ps.written_slots))
+
+            # Resolve whether a swallowed callee actually mutates state, by target when
+            # the address is concrete and by unique selector otherwise. Unresolved stays
+            # None so the tag deriver does NOT claim a fee/settlement skip.
+            _writes_by_addr_sel: dict[tuple[int, str], bool] = {}
+            _writes_by_sel: dict[str, set[bool]] = {}
+            for _k, _fs in joint_functions.items():
+                _a = next((x for x, c in world_contracts.items() if c.name == _fs.contract), None)
+                _wr = bool(_fs.write_base_slots or _fs.write_mapping_roots)
+                if _a is not None:
+                    _writes_by_addr_sel[(int(_a), _fs.selector)] = _wr
+                _writes_by_sel.setdefault(_fs.selector, set()).add(_wr)
+
+            def _callee_mutates(tgt, sel_hex):
+                if tgt is not None:
+                    hit = _writes_by_addr_sel.get((int(tgt) & MASK160, sel_hex))
+                    if hit is not None:
+                        return hit
+                opts = _writes_by_sel.get(sel_hex)
+                if opts and len(opts) == 1:
+                    return next(iter(opts))
+                return None
+
+            for fn_key, fs in joint_functions.items():
+                art = _art_by_name.get(fs.contract)
+                if art is None:
+                    continue
+                addr = int(art.address)
+                bsha = sha_by_addr.get(addr, art.bytecode_sha256)
+                cc = joint_caller_classes.get(fn_key, "")
+                ev = derive_structural_evidence_from_summary(
+                    fs,
+                    caller_class=cc,
+                    code=art.runtime_bytecode,
+                    callee_mutates_state=_callee_mutates,
+                    sender_gated_slots=gated_by_contract.get(fs.contract, set()),
+                )
+                if not (ev.has_caught_call or ev.external_call_before_state_write):
+                    continue
+                tags = StructuralTagDeriver.derive(ev)
+                if not tags:
+                    continue
+
+                # Wall-3: is any LIVE instance of this contract armed for this function,
+                # and is the setup path unprivileged? Armed means the accounting state
+                # the function reads is actually populated on-chain (ARB-01 died here).
+                guard_ev = derive_guard_evidence_from_summary(
+                    fs, artifact=art, caller_class=cc
+                )
+                setup_step = classify_caller_role_from_guards(guard_ev)
+                # "Armed" = the state this function touches is populated on-chain. Read
+                # AND written slots count: a function whose accounting slots are all zero
+                # has nothing to drain (this is exactly how ARB-01 failed Wall-3).
+                read_ints: set[int] = set()
+                for _ps in fs.success_paths:
+                    read_ints |= _slot_ints(_ps.read_slots) | _slot_ints(_ps.written_slots)
+                live_slots = self.live_storage.get(addr, {})
+                w3 = Wall3LiveReachabilityOracle.evaluate_all_instances(
+                    finding_id=f"{art.name}.{fs.signature}",
+                    instances=(
+                        [DeployedInstanceState(
+                            instance_id=hex(addr), address=hex(addr), protocol=self.protocol,
+                            tvl_usd=0.0, state={"slots": dict(live_slots)},
+                        )] if live_slots else []
+                    ),
+                    is_armed_fn=lambda st, _r=read_ints: any(
+                        int(st.get("slots", {}).get(k, 0)) != 0 for k in _r
+                    ),
+                    setup_steps=[setup_step],
+                    min_armed_tvl_usd=0.0,
+                )
+
+                mdl = evaluate_finding_from_structure(
+                    mdl_gate,
+                    finding_id=f"STRUCT:{art.name}.{fs.signature}",
+                    description=(
+                        f"{art.name}.{fs.signature}: lifter-derived structural shape "
+                        f"{tags} (caller_class={cc or 'UNKNOWN'})"
+                    ),
+                    evidence=ev,
+                    live_armed_instances=w3.currently_armed_instances,
+                    setup_unprivileged=w3.setup_path_unprivileged,
+                )
+                anomalies.append(
+                    EngineAnomaly(
+                        anomaly_id=_next_id("STRUCT"),
+                        kind="STRUCTURAL_CAUGHT_CALL" if ev.has_caught_call else "STRUCTURAL_CEI",
+                        priority="HIGH_SIGNAL" if ev.has_caught_call else "MEDIUM_SIGNAL",
+                        contract=art.name,
+                        address=hex(addr),
+                        bytecode_sha256=bsha,
+                        functions=[fs.signature],
+                        concrete_verified=False,
+                        math_summary=(
+                            f"Lifter-derived structural tags for `{fs.signature}`: {tags} "
+                            f"(caller_class={cc or 'UNKNOWN'}, swallows_revert_data={ev.swallows_empty_revert})"
+                        ),
+                        details={
+                            "selector": "0x" + fs.selector,
+                            "structural_tags": tags,
+                            "caller_class": cc,
+                            "setup_role": setup_step.caller_role,
+                            "mdl_tier": mdl.tier,
+                            "mdl_bits": mdl.total_mdl_bits,
+                            "mdl_sentence": mdl.compressed_sentence,
+                            "mdl_rejection_reasons": list(mdl.rejection_reasons),
+                            "wall3_verdict": w3.verdict,
+                            "wall3_armed_instances": w3.currently_armed_instances,
+                            "wall3_payable_live_eligible": w3.payable_live_eligible,
+                        },
+                    )
+                )
+        except Exception as exc:
+            diagnostics.append(f"structural scan skipped ({type(exc).__name__}: {exc})")
+
+
         # Step 2f (V13.2): Joint Cross-Contract / Shared-DataStore Stoichiometry!
         # Discovers conservation laws & Leave-One-Out broken symmetries spanning MULTIPLE handlers
         # sharing a centralized `DataStore` KV store (e.g., DepositHandler vs WithdrawalHandler vs ShiftHandler)!
@@ -732,6 +853,14 @@ class EngineFirstDiscoveryPipeline:
             a.novelty_tier = nscore.tier
             a.irreducible_depth = nscore.irreducible_depth
             a.matched_crowd_attractors = list(nscore.matched_crowd_attractors)
+            # The MDL gate BINDS: a structural anomaly that compresses into <=2 named
+            # auditor primitives cannot sit above commodity, whatever the inward score says.
+            mdl_tier = str(a.details.get("mdl_tier", ""))
+            if mdl_tier == "CROWD_COMPRESSIBLE_HIGH_DUP_RISK":
+                a.novelty_tier = "COMMODITY_HIGH_DUP_RISK"
+                a.moat_score = round(min(a.moat_score, 0.25), 4)
+            elif mdl_tier == "MODERATE_NOVELTY" and a.novelty_tier == "MOAT_UNIQUE_CANDIDATE":
+                a.novelty_tier = "MODERATE_NOVELTY"
 
         anomalies.sort(
             key=lambda a: (

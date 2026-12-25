@@ -14,7 +14,7 @@ gates, they do not replace the solver verification the gates already run.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 # Opcode constants we key on.
 _STOP = 0x00
@@ -397,13 +397,153 @@ def derive_guard_evidence(artifact, selector_hex: str):
 #   access gap   : the seam report's caller class says the selector is permissionless.
 #   rounding/loop: taken from the lifter's own `div_ops` / `loop_bodies` records.
 
+def _instr_index(code: bytes) -> Tuple[List["Instr"], Dict[int, int]]:
+    """Disassemble once and return (instrs, pc -> index)."""
+    ins = disassemble(code)
+    return ins, {ins[i].pc: i for i in range(len(ins))}
+
+
+def gas_shape_at_call(
+    code: bytes,
+    call_pc: int,
+    *,
+    back_window: int = 16,
+    selector_hex: Optional[str] = None,
+) -> Tuple[bool, bool]:
+    """Classify the gas shape of ONE external call site from runtime bytecode.
+
+    Returns `(forwards_all_gas, has_gasleft_floor)`:
+      - `forwards_all_gas`: a bare `GAS` opcode supplies the CALL's gas argument, i.e. the
+        sub-frame receives 63/64 of the remaining gas and the caller keeps 1/64. This is the
+        EIP-150 shape; the symbolic lifter cannot see it because it models GAS as a constant.
+      - `has_gasleft_floor`: a `GAS` result is consumed by a comparison (LT/GT/SLT/SGT) that
+        feeds a JUMPI before the call, i.e. a `require(gasleft() >= X)` style floor.
+    """
+    ins, idx = _instr_index(code)
+    i = idx.get(call_pc)
+    if i is None:
+        return (False, False)
+
+    def _gas_is_compared(j: int, stop_idx: int) -> bool:
+        for k in range(j + 1, min(stop_idx + 1, j + 9)):
+            o = ins[k].op
+            if o in (_LT, _GT, _SLT, _SGT):
+                # A compared GAS is only a floor if a JUMPI acts on the comparison.
+                for m in range(k, min(len(ins), k + 14)):
+                    if ins[m].op == _JUMPI:
+                        return True
+                return False
+            if o in _CALL_OPS:
+                return False
+        return False
+
+    # `forwards`: a bare GAS feeding the CALL's gas argument, read from the call site itself.
+    forwards = False
+    for j in range(max(0, i - back_window), i):
+        if ins[j].op == _GAS and not _gas_is_compared(j, i):
+            forwards = True
+
+    # `floor`: a gasleft() lower-bound ANYWHERE earlier in this selector's own region. The
+    # require() usually sits at the top of the function, far above the call site, so a short
+    # backward window would miss it; a whole-bytecode scan would steal another function's guard.
+    floor = False
+    scan_idxs = range(max(0, i - back_window), i)
+    if selector_hex:
+        d = _dispatch_target(ins, selector_hex)
+        if d is not None:
+            region_pcs = {r.pc for r in _region(ins, _function_body_entry(ins, d))}
+            scan_idxs = [j for j in range(0, i) if ins[j].pc in region_pcs]
+    for j in scan_idxs:
+        if ins[j].op == _GAS and _gas_is_compared(j, i):
+            floor = True
+            break
+    return (forwards, floor)
+
+
+def _ast_contains(expr, needles: List[Any]) -> bool:
+    """True if any z3 AST in `needles` occurs inside `expr`."""
+    if expr is None or not needles:
+        return False
+    import z3
+    want = set()
+    for n in needles:
+        try:
+            want.add(z3.simplify(n).get_id() if False else n.get_id())
+        except Exception:
+            continue
+    if not want:
+        return False
+    seen: set = set()
+    stack = [expr]
+    while stack:
+        e = stack.pop()
+        try:
+            eid = e.get_id()
+        except Exception:
+            continue
+        if eid in seen:
+            continue
+        seen.add(eid)
+        if eid in want:
+            return True
+        try:
+            stack.extend(e.children())
+        except Exception:
+            pass
+    return False
+
+
+def caught_call_feeds_state(path_summary, ext_call) -> bool:
+    """True when a written storage value on this path depends on the sub-call's success or
+    return data, i.e. swallowing the failure actually changes settled accounting state.
+
+    A swallowed call whose result feeds NOTHING written is a notification/hook, not a fee or
+    settlement step, so the MDL tag deriver must not label it `fee_skip`.
+    """
+    import z3
+    needles: List[Any] = []
+    ok = getattr(ext_call, "ok_sym", None)
+    if ok is not None:
+        needles.append(ok)
+    for rw in (getattr(ext_call, "ret_words", None) or []):
+        needles.append(rw)
+    if not needles:
+        return False
+    sout = getattr(path_summary, "storage_out", None)
+    if sout is None:
+        return False
+    for key in (getattr(path_summary, "written_slots", None) or []):
+        try:
+            val = z3.simplify(z3.Select(sout, key))
+        except Exception:
+            continue
+        if _ast_contains(val, needles):
+            return True
+    return False
+
+
 def derive_structural_evidence_from_summary(
     fn_summary,
     *,
     caller_class: str = "",
     solver_timeout_ms: int = 2000,
+    code: Optional[bytes] = None,
+    callee_mutates_state=None,
+    sender_gated_slots: Optional[set] = None,
 ):
-    """Derive StructuralEvidence from a lifted FunctionSummary (compiler-agnostic)."""
+    """Derive StructuralEvidence from a lifted FunctionSummary (compiler-agnostic).
+
+    `code` is the deployed runtime bytecode of the same contract. When supplied, the gas
+    shape of each swallowed call site is read off the opcodes (`gas_shape_at_call`), which
+    is the only place the EIP-150 63/64 pattern is visible: the lifter models GAS as a
+    constant, so no gas fact can come out of the symbolic path alone.
+
+    `callee_mutates_state(target_int, selector_hex) -> bool | None` resolves whether the
+    swallowed callee actually settles state. Without it a swallowed call is only known to
+    be swallowed, not to be a fee/settlement skip, so `fee_or_settlement_rolled_back`
+    stays False and the tag deriver emits the generic `swallowed_external_call`.
+    """
+    from algevm.sym_evm import as_int as _as_int
     import z3
     from algevm.mdl_novelty import StructuralEvidence
 
@@ -413,12 +553,20 @@ def derive_structural_evidence_from_summary(
     has_writes = False
     rounding = False
     loops = False
+    settles = False
+    gas_forwarded = False
+    gas_floor = False
 
+    written_slot_ints: set = set()
     for ps in getattr(fn_summary, "success_paths", []) or []:
         if ps.ext_calls:
             has_ext = True
         if ps.written_slots:
             has_writes = True
+        for w in (ps.written_slots or []):
+            wi = _as_int(w)
+            if wi is not None:
+                written_slot_ints.add(int(wi))
         if ps.div_ops:
             rounding = True
         if getattr(ps, "loop_bodies", None) or getattr(ps, "loop_truncated", False):
@@ -439,17 +587,279 @@ def derive_structural_evidence_from_summary(
                 # No return-data words consumed from the failed call -> revert reason discarded.
                 if not getattr(ec, "ret_words", None):
                     swallows_empty = True
+                # Does swallowing it actually change settled state? Either the caller's own
+                # write depends on the call result, or the callee itself mutates state (so
+                # its effects roll back), or the call carries value.
+                is_static = str(getattr(ec, "opcode", "")).upper() == "STATICCALL"
+                if is_static:
+                    pass  # a read-only call settles nothing; it cannot be a fee/hook skip
+                elif caught_call_feeds_state(ps, ec):
+                    settles = True
+                else:
+                    val = _as_int(getattr(ec, "value", None))
+                    if val:
+                        settles = True
+                    elif callee_mutates_state is not None:
+                        tgt = _as_int(getattr(ec, "target", None))
+                        sel = getattr(ec, "selector", None)
+                        sel_hex = sel if isinstance(sel, str) else None
+                        if sel_hex is None:
+                            sv = _as_int(sel)
+                            sel_hex = f"{sv:08x}" if sv is not None else None
+                        if sel_hex:
+                            try:
+                                if callee_mutates_state(tgt if tgt is None else int(tgt), sel_hex) is True:
+                                    settles = True
+                            except Exception:
+                                pass
+                if code:
+                    fwd, floor = gas_shape_at_call(
+                        code, int(getattr(ec, "pc", -1)),
+                        selector_hex=str(getattr(fn_summary, "selector", "") or "") or None,
+                    )
+                    gas_forwarded = gas_forwarded or fwd
+                    gas_floor = gas_floor or floor
 
     return StructuralEvidence(
         has_caught_call=caught,
         swallows_empty_revert=swallows_empty,
-        oog_in_subcall=False,              # needs a concrete trace; see refine_evidence_with_trace
-        checks_gasleft_guard=False,        # set from a trace/guard analysis when available
-        fee_or_settlement_rolled_back=caught,
+        # EIP-150 shape: the sub-call gets all remaining gas and its failure is swallowed,
+        # so the caller cannot tell OOG from a real revert. Refinable by a concrete trace.
+        oog_in_subcall=bool(caught and gas_forwarded),
+        checks_gasleft_guard=gas_floor,
+        fee_or_settlement_rolled_back=bool(caught and settles),
+        caught_call_result_feeds_state=settles,
         external_call_before_state_write=bool(has_ext and has_writes),
-        missing_sender_guard=bool(has_writes and caller_class == "PERMISSIONLESS_EOA"),
+        # An open entrypoint is only an access GAP when it writes a slot that some OTHER
+        # function in the same protocol does gate on msg.sender. Without that asymmetry,
+        # "permissionless and writes state" describes every deposit() ever written.
+        missing_sender_guard=bool(
+            caller_class == "PERMISSIONLESS_EOA"
+            and sender_gated_slots
+            and (written_slot_ints & set(sender_gated_slots))
+        ),
         rounding_divmul_on_path=rounding,
         unbounded_loop_on_path=loops,
+    )
+
+
+_OWNER_WORDS = ("owner", "_owner")
+_GOV_WORDS = ("governance", "governor", "timelock", "dao")
+_MANAGER_WORDS = ("manager", "admin", "operator", "keeper", "guardian", "controller", "vaultproxy")
+_COUNTERPARTY_WORDS = ("borrower", "lender", "counterparty", "beneficiary", "recipient", "maker", "taker", "payer", "payee")
+
+
+def _caller_compared_slots(path_summary) -> Tuple[List[int], bool]:
+    """Return (concrete storage slots `msg.sender` is required to EQUAL, saw_equality_gate).
+
+    Only a positive equality (`caller == <storage word>`) is an access gate. A balance or
+    allowance lookup keyed by the sender (`bal[msg.sender] >= x`) mentions the caller but
+    gates nothing, and a negated equality (`caller != owner`) is the opposite of a gate, so
+    both must leave an entrypoint classified as open.
+    """
+    import z3
+
+    caller = getattr(path_summary, "caller_sym", None)
+    if caller is None:
+        return ([], False)
+
+    slots: List[int] = []
+    saw = False
+
+    def _has_select(node) -> bool:
+        stack = [node]
+        seen: set = set()
+        while stack:
+            n = stack.pop()
+            try:
+                nid = n.get_id()
+            except Exception:
+                continue
+            if nid in seen:
+                continue
+            seen.add(nid)
+            try:
+                if z3.is_select(n):
+                    return True
+                stack.extend(n.children())
+            except Exception:
+                continue
+        return False
+
+    def _slot_indices(node) -> List[int]:
+        out: List[int] = []
+        stack = [node]
+        seen: set = set()
+        while stack:
+            n = stack.pop()
+            try:
+                nid = n.get_id()
+            except Exception:
+                continue
+            if nid in seen:
+                continue
+            seen.add(nid)
+            try:
+                if z3.is_select(n):
+                    idx = z3.simplify(n.arg(1))
+                    if z3.is_bv_value(idx):
+                        out.append(int(idx.as_long()))
+                stack.extend(n.children())
+            except Exception:
+                continue
+        return out
+
+    def _walk(node, positive: bool) -> None:
+        nonlocal saw
+        try:
+            if z3.is_not(node):
+                _walk(node.arg(0), not positive)
+                return
+            if z3.is_eq(node):
+                a, b = node.arg(0), node.arg(1)
+                # solc compiles `!c` as ISZERO, which the lifter emits as `If(c, 1, 0) == 0`.
+                # Descend through it with flipped polarity so a `require(sender != owner)`
+                # is NOT read as an owner gate.
+                for x, y in ((a, b), (b, a)):
+                    if z3.is_bv_value(y) and z3.is_app(x) and x.decl().name() == "if" and x.num_args() == 3:
+                        t, f = z3.simplify(x.arg(1)), z3.simplify(x.arg(2))
+                        if z3.is_bv_value(t) and z3.is_bv_value(f) and t.as_long() == 1 and f.as_long() == 0:
+                            _walk(x.arg(0), positive if y.as_long() == 1 else not positive)
+                            return
+            if z3.is_eq(node) and positive:
+                a, b = node.arg(0), node.arg(1)
+                other = None
+                if _ast_contains(a, [caller]) and not _ast_contains(b, [caller]):
+                    other = b
+                elif _ast_contains(b, [caller]) and not _ast_contains(a, [caller]):
+                    other = a
+                if other is not None:
+                    found = _slot_indices(other)
+                    # Comparing the sender against a CONSTANT (the `== 0` of a solc
+                    # ISZERO/ISZERO pair, or the zero-address check) gates nothing; only a
+                    # comparison against a storage word is an access gate.
+                    if found or _has_select(other):
+                        saw = True
+                        slots.extend(found)
+                # keep descending: solc wraps the real `caller == owner` test inside
+                # `If(If(.., 1, 0) == 0, 1, 0) == 0`, so the gate is BELOW this node.
+            for ch in node.children():
+                _walk(ch, positive)
+        except Exception:
+            return
+
+    for g in (getattr(path_summary, "guards", None) or []):
+        e = getattr(g, "expr", None)
+        if e is None:
+            continue
+        if not _ast_contains(e, [caller]):
+            continue
+        _walk(e, True)
+
+    return (sorted(set(slots)), saw)
+
+
+def derive_guard_evidence_from_summary(
+    fn_summary,
+    *,
+    artifact=None,
+    caller_class: str = "",
+    autonomous_drift: bool = False,
+):
+    """Derive Wall-3 GuardEvidence from the lifted paths plus the declared storage layout.
+
+    The role is read off WHICH storage word `msg.sender` is compared against: the layout
+    label of that slot separates owner from manager/governance from a per-position
+    counterparty (ARB-01's `require(msg.sender == borrower)`), which the coarse
+    caller-class mapping cannot do. Falls back to the caller class when no comparison
+    resolves to a declared slot.
+    """
+    from algevm.wall3_oracle import GuardEvidence
+
+    base = derive_guard_evidence_from_caller_class(
+        getattr(fn_summary, "signature", ""),
+        caller_class,
+        contract=getattr(fn_summary, "contract", "") or "",
+        autonomous_drift=autonomous_drift,
+    )
+
+    label_by_slot: Dict[int, str] = {}
+    mapping_slots: set = set()
+    for sf in (getattr(artifact, "storage_fields", None) or []):
+        label_by_slot.setdefault(int(sf.slot), str(sf.label))
+        if str(getattr(sf, "encoding", "")) == "mapping":
+            mapping_slots.add(int(sf.slot))
+
+    owner = gov = mgr = role_mod = counterparty = False
+    any_eoa = base.any_eoa_callable
+    saw_any_compare = False
+    resolved = False
+
+    for ps in (getattr(fn_summary, "success_paths", []) or []):
+        slots, saw = _caller_compared_slots(ps)
+        saw_any_compare = saw_any_compare or saw
+        for sl in slots:
+            lbl = label_by_slot.get(sl, "").lower()
+            if not lbl:
+                if sl in mapping_slots:
+                    role_mod = True
+                continue
+            resolved = True
+            if any(w in lbl for w in _COUNTERPARTY_WORDS):
+                counterparty = True
+            elif any(w in lbl for w in _OWNER_WORDS):
+                owner = True
+            elif any(w in lbl for w in _GOV_WORDS):
+                gov = True
+            elif any(w in lbl for w in _MANAGER_WORDS):
+                mgr = True
+            elif sl in mapping_slots:
+                role_mod = True
+        # A per-position counterparty lives in a mapping keyed by the position id, so the
+        # compared word is a keccak slot with no concrete index. Resolve it through the
+        # path's mapping roots: a sender compared against a counterparty-labelled mapping
+        # is a counterparty gate, NOT an open entrypoint (this is the ARB-01 mislabel).
+        if saw and not (owner or gov or mgr or counterparty or role_mod):
+            for sl in slots:
+                if sl in mapping_slots:
+                    counterparty = True
+            roots = (getattr(ps, "keccak_table", None) or {}).get("mapping_roots", []) or []
+            for root in roots:
+                try:
+                    rslot = int(root)
+                except Exception:
+                    continue
+                if rslot not in mapping_slots:
+                    continue
+                lbl = label_by_slot.get(rslot, "").lower()
+                if any(w in lbl for w in _COUNTERPARTY_WORDS):
+                    counterparty = True
+                elif any(w in lbl for w in _OWNER_WORDS):
+                    owner = True
+                elif any(w in lbl for w in _MANAGER_WORDS):
+                    role_mod = True
+
+    if saw_any_compare:
+        any_eoa = False
+    if not resolved:
+        # No slot resolved to a layout label: keep the coarse caller-class verdict so a
+        # gated function is never downgraded to open.
+        owner = owner or base.has_sender_eq_owner_require
+        gov = gov or base.has_sender_eq_governance_require
+        mgr = mgr or base.has_sender_eq_manager_require
+        role_mod = role_mod or base.has_role_modifier
+        counterparty = counterparty or base.has_sender_eq_counterparty_require
+
+    return GuardEvidence(
+        function_sig=base.function_sig,
+        contract=base.contract,
+        has_sender_eq_owner_require=owner,
+        has_sender_eq_manager_require=mgr,
+        has_sender_eq_governance_require=gov,
+        has_role_modifier=role_mod,
+        has_sender_eq_counterparty_require=counterparty,
+        only_block_timestamp_or_number_drift=base.only_block_timestamp_or_number_drift and not saw_any_compare,
+        any_eoa_callable=any_eoa,
     )
 
 

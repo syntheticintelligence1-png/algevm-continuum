@@ -388,6 +388,7 @@ class StructuralEvidence:
     oog_in_subcall: bool = False           # sub-frame hit the 63/64 gas ceiling
     checks_gasleft_guard: bool = False     # a gasleft() lower-bound require protects the call
     fee_or_settlement_rolled_back: bool = False
+    caught_call_result_feeds_state: bool = False  # a written slot's value depends on the call's ok/returndata
     external_call_before_state_write: bool = False  # CEI violation
     missing_sender_guard: bool = False     # entrypoint reaches sensitive state with no msg.sender check
     uses_spot_reserves_as_price: bool = False
@@ -417,9 +418,15 @@ class StructuralTagDeriver:
         if ev.has_caught_call and ev.swallows_empty_revert:
             tags.append("unguarded_try_catch")
             tags.append("empty_revert_data")
-        if ev.fee_or_settlement_rolled_back and ev.has_caught_call:
-            tags.append("fee_skip")
-            tags.append("hook_bypass")
+        if ev.has_caught_call:
+            # Only a swallowed call whose result actually feeds settled state is a fee/hook
+            # skip. A swallowed notification call changes no accounting, so tagging it
+            # `fee_skip` would compress an unrelated finding onto the hook-skip primitive.
+            if ev.fee_or_settlement_rolled_back or ev.caught_call_result_feeds_state:
+                tags.append("fee_skip")
+                tags.append("hook_bypass")
+            else:
+                tags.append("swallowed_external_call")
         if ev.external_call_before_state_write:
             tags.append("cei_dirty_window")
         if ev.missing_sender_guard:

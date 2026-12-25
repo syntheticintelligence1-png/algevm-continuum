@@ -44,7 +44,7 @@ All of these must hold:
 - An unprivileged caller can trigger it. Admin, owner, keeper and counterparty-only setups do not count.
 - It replays exactly on the local EVM with real contract dependencies, not mocks.
 - A live instance meets the exploit condition. `ARMING_NOT_EVALUATED` means nobody has checked; nonzero storage is not evidence.
-- If arming is a function of time or a keeper cadence (a window that opens and closes), one block cannot decide it. A single cold read is `ARMING_UNDERSAMPLED`, never "latent" or clean. Mine the arming onsets from historical logs (`cadence_from_logs`) and report the recurring `PERIODICALLY_ARMED_CADENCE` with its period, window and duty cycle — a seam re-armed every ~21h is live even when this block caught the trough.
+- If arming is a function of time or a keeper cadence (a window that opens and closes), one block cannot decide it. A single cold read is `ARMING_UNDERSAMPLED`, never "latent" or clean. Mine the arming onsets from historical logs (`cadence_from_logs`) and report the recurring `PERIODICALLY_ARMED_CADENCE` with its period, window and duty cycle. A schedule that has since stopped does not count as live. Logs from one contract that serves several tokens are mixed together, so check each token's cadence separately.
 - The profit or loss is material after gas, fees and liquidity.
 - It is not just a known bug pattern with extra maths. Check `mdl_sentence` and prior audits.
 - You can explain the cause in plain words and name the smallest fix.

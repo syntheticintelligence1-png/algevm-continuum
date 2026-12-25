@@ -67,7 +67,7 @@ class SetupStep:
 TEMPORAL_SNAPSHOT_ONLY = "SNAPSHOT_ONLY"          # only one block was read; no temporal evidence
 TEMPORAL_ARMED_NOW = "ARMED_NOW"                  # within an armed window at the observed block
 TEMPORAL_PERIODIC = "PERIODICALLY_ARMED"          # re-armed on a regular recurring cadence
-TEMPORAL_INTERMITTENT = "INTERMITTENT_OBSERVED"   # armed >=2 times historically, irregular period
+TEMPORAL_INTERMITTENT = "INTERMITTENT_OBSERVED"   # armed >=2 times historically, irregular or stopped
 TEMPORAL_ONE_SHOT = "ONE_SHOT_LATENT"             # armed exactly once historically
 TEMPORAL_NEVER_OBSERVED = "NEVER_OBSERVED_ARMED"  # never seen armed across the whole history window
 TEMPORAL_UNDERSAMPLED = "UNDERSAMPLED"            # arming is time-dependent but only one block sampled
@@ -94,7 +94,7 @@ def reconstruct_arming_cadence(
     arming_onset_timestamps: Sequence[int],
     *,
     armed_window_s: float,
-    now_ts: Optional[int] = None,
+    now_ts: int,
     min_onsets_for_recurring: int = 3,
     max_period_cv: float = 0.5,
 ) -> ArmingCadenceReport:
@@ -114,7 +114,7 @@ def reconstruct_arming_cadence(
             TEMPORAL_NEVER_OBSERVED, "no arming onset in history window",
         )
     last = ts[-1]
-    now = int(now_ts) if now_ts is not None else last
+    now = int(now_ts)
     armed_now = (now >= last) and ((now - last) < win)
     diffs = [ts[i + 1] - ts[i] for i in range(n - 1)]
     period = float(statistics.median(diffs)) if diffs else 0.0
@@ -122,7 +122,8 @@ def reconstruct_arming_cadence(
     if len(diffs) >= (min_onsets_for_recurring - 1) and period > 0:
         mean = sum(diffs) / len(diffs)
         cv = (statistics.pstdev(diffs) / mean) if mean else 1e9
-        recurring = cv <= max_period_cv
+        # A schedule that has missed two periods has stopped; old regularity is not live arming.
+        recurring = cv <= max_period_cv and (now - last) <= max(win, 2 * period)
     duty = min(1.0, win / period) if period > 0 else (1.0 if armed_now else 0.0)
     if armed_now:
         tclass = TEMPORAL_ARMED_NOW
@@ -1233,9 +1234,10 @@ def cadence_from_logs(
         max_block_span=max_block_span, timeout_s=timeout_s,
     )
     if now_ts is None:
-        now_ts = _block_number(rpc_url, "latest", timeout_s)
-        header = _rpc(rpc_url, "eth_getBlockByNumber", [hex(now_ts), False], timeout_s)
-        now_ts = int(header["timestamp"], 16) if header else None
+        header = _rpc(rpc_url, "eth_getBlockByNumber", ["latest", False], timeout_s)
+        if not header:
+            raise RuntimeError("RPC returned no block for 'latest'")
+        now_ts = int(header["timestamp"], 16)
     return reconstruct_arming_cadence(
         instance_id, onsets, armed_window_s=armed_window_s, now_ts=now_ts,
         min_onsets_for_recurring=min_onsets_for_recurring, max_period_cv=max_period_cv,

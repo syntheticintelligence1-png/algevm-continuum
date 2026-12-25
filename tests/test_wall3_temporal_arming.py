@@ -203,10 +203,9 @@ def test_cadence_from_logs_mines_onsets_and_classifies(monkeypatch):
             return hex(kicks[-1][0] + 50)
         if method == "eth_getBlockByNumber":
             calls["blocks"] += 1
+            if params[0] == "latest":
+                return {"number": hex(kicks[-1][0] + 50), "timestamp": hex(kicks[-1][1] + AUCTION_LENGTH + 10)}
             bn = int(params[0], 16)
-            # "now" header
-            if bn == kicks[-1][0] + 50:
-                return {"number": params[0], "timestamp": hex(kicks[-1][1] + AUCTION_LENGTH + 10)}
             return {"number": params[0], "timestamp": hex(ts_map[bn])}
         raise AssertionError(method)
 
@@ -220,3 +219,17 @@ def test_cadence_from_logs_mines_onsets_and_classifies(monkeypatch):
     assert cad.period_s > 0
     # one block-header read per distinct kick block (+1 for "now")
     assert calls["blocks"] == 7
+
+
+def test_stopped_schedule_is_not_payable():
+    onsets = [1_000_000 + i * 75_600 for i in range(12)]
+    cad = reconstruct_arming_cadence("0xclone", onsets, armed_window_s=AUCTION_LENGTH,
+                                     now_ts=onsets[-1] + 13 * 86_400)
+    assert cad.recurring is False
+    assert cad.temporal_class == TEMPORAL_INTERMITTENT
+    rep = W3.evaluate_all_instances(
+        finding_id="F-01", instances=[_inst()], is_armed_fn=lambda st: False,
+        setup_steps=[UNPRIV], arming_history={"0xclone": cad}, arming_is_time_dependent=True,
+    )
+    assert rep.cadence_armed_instances == 0
+    assert rep.payable_live_eligible is False

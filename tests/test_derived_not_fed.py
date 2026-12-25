@@ -251,3 +251,42 @@ def test_wall3_zero_live_armed_with_no_drive_path_is_latent():
         can_drive_unprivileged_fn=lambda s: False,
     )
     assert rep.payable_live_eligible is False
+
+
+# ---------------------------------------------------------------------------
+# Regression: review findings on discover_from_abi / solvency synthesis
+# ---------------------------------------------------------------------------
+
+def test_array_and_tuple_getters_are_not_scalar_observables():
+    reg = ObservableRegistry()
+    abis = {
+        "V": [
+            AbiEntry("getReserves", (), ("uint112", "uint112", "uint32"), "view"),  # tuple -> excluded
+            AbiEntry("balances", (), ("uint256[]",), "view"),                         # array -> excluded
+            AbiEntry("priceAndSource", (), ("uint256", "address"), "view"),           # int+addr -> excluded
+            AbiEntry("grossAssetValue", (), ("uint256",), "view", ("0x05",)),         # scalar -> kept
+        ],
+    }
+    found = reg.discover_from_abi(abis)
+    names = {o.name for o in found}
+    assert any("grossAssetValue" in n for n in names)
+    assert not any("getReserves" in n for n in names)
+    assert not any("balances" in n for n in names)
+    assert not any("priceAndSource" in n for n in names)
+
+
+def test_solvency_prefers_debt_even_when_discovered_after_supply():
+    """A debt getter found in a later discovery pass must not be shadowed by a stale
+    supply-based solvency closure."""
+    reg = ObservableRegistry()
+    reg.discover_from_abi({"V": [
+        AbiEntry("totalAssets", (), ("uint256",), "view"),
+        AbiEntry("totalSupply", (), ("uint256",), "view"),
+    ]})
+    # later pass adds the debt getter
+    reg.discover_from_abi({"Debt": [AbiEntry("totalBorrows", (), ("uint256",), "view")]})
+    solv = reg._obs["protocol_solvency"]
+    # state carrying debt -> solvency uses debt, not supply
+    assert solv.evaluate({"total_assets": 100, "total_debt": 40, "total_supply": 999}) == 60
+    # state without debt -> falls back to supply
+    assert solv.evaluate({"total_assets": 100, "total_supply": 30}) == 70

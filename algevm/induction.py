@@ -1338,11 +1338,24 @@ class DesyncChainSynthesizer:
         # Setup / opener functions: write any base slot or mapping root read by `asym_fn` (e.g. createLoan -> rebalanceExternally)
         asym_reads = set(asym_fs.read_base_slots)
         asym_map_reads = set(asym_fs.read_mapping_roots)
+        # An empty read set means "unknown", not "reads nothing". Under some stitcher
+        # configurations a function's read sets come back empty even though it demonstrably
+        # reads storage (`rebalanceExternal`, which does `require(loanActive[id] == 1)`,
+        # reports `read_mapping_roots == set()` via `NeuroSymbolicSession` while a plain
+        # `MultiContractStitcher` on the same artifact reports `{4}`; which option causes the
+        # difference is not yet identified). Treating that as "no dependencies" erased every
+        # opener edge, so an opener like `createLoan` -- which sets the precondition the whole
+        # chain needs -- was never proposed and the synthesis returned UNKNOWN. Widen the
+        # search instead of narrowing it to nothing: candidates here are only hypotheses, and
+        # each still has to pass the solver and bit-exact concrete replay below.
+        deps_unknown = not (asym_reads or asym_map_reads)
         setup_fns: list[str] = []
         for fkey, fs in sorted(domain_fns.items()):
             if fkey == asym_fn:
                 continue
             writes_prereq = bool((fs.write_base_slots & asym_reads) or (fs.write_mapping_roots & asym_map_reads))
+            if deps_unknown:
+                writes_prereq = bool(fs.write_base_slots or fs.write_mapping_roots)
             if writes_prereq and fkey not in setup_fns:
                 setup_fns.append(fkey)
         # Put dedicated openers (non-co-mutators that satisfy asym preconditions) ahead, followed by co_fns

@@ -205,6 +205,8 @@ class EngineFirstDiscoveryPipeline:
         mdl_gate: Any = None,
         live_tvl_usd: dict[int, float] | None = None,
         arming_predicates: dict[str, Any] | None = None,
+        arming_cadence: dict[str, Any] | None = None,
+        arming_time_dependent: set[str] | None = None,
     ) -> None:
         if not contracts:
             raise ValueError("EngineFirstDiscoveryPipeline requires non-empty real compiled/deployed `contracts`.")
@@ -220,6 +222,11 @@ class EngineFirstDiscoveryPipeline:
         self.mdl_gate = mdl_gate
         self.live_tvl_usd = dict(live_tvl_usd or {})
         self.arming_predicates = dict(arming_predicates or {})
+        # Temporal arming: a cadence reconstructed read-only from historical arming onsets
+        # (keyed by "<Contract>.<sig>"), plus the set of sigs whose arming depends on time so a
+        # single-block snapshot is flagged UNDERSAMPLED instead of a false "latent" verdict.
+        self.arming_cadence = dict(arming_cadence or {})
+        self.arming_time_dependent = set(arming_time_dependent or set())
 
     def run(
         self,
@@ -713,20 +720,27 @@ class EngineFirstDiscoveryPipeline:
                 )
                 setup_step = classify_caller_role_from_guards(guard_ev)
                 live_slots = self.live_storage.get(addr, {})
-                armed_when = self.arming_predicates.get(f"{art.name}.{fs.signature}")
+                sig_key = f"{art.name}.{fs.signature}"
+                armed_when = self.arming_predicates.get(sig_key)
                 w3_verdict, w3_armed, w3_payable = "ARMING_NOT_EVALUATED", 0, False
                 if armed_when is not None and live_slots:
+                    cad = self.arming_cadence.get(sig_key)
+                    hist = {hex(addr): cad} if cad is not None else None
                     w3 = Wall3LiveReachabilityOracle.evaluate_all_instances(
-                        finding_id=f"{art.name}.{fs.signature}",
+                        finding_id=sig_key,
                         instances=[DeployedInstanceState(
                             instance_id=hex(addr), address=hex(addr), protocol=self.protocol,
                             tvl_usd=float(self.live_tvl_usd.get(addr, 0.0)), state=dict(live_slots),
                         )],
                         is_armed_fn=armed_when,
                         setup_steps=[setup_step],
+                        arming_history=hist,
+                        arming_is_time_dependent=(sig_key in self.arming_time_dependent),
                     )
                     w3_verdict = w3.verdict if w3.setup_path_unprivileged else "PRIVILEGED_SETUP_ONLY"
-                    w3_armed = w3.currently_armed_instances
+                    # A cadence-armed instance is a live, repeatedly-armed threat even when the
+                    # single-block snapshot caught the trough, so count it toward armed instances.
+                    w3_armed = w3.currently_armed_instances + w3.cadence_armed_instances
                     w3_payable = bool(w3.payable_live_eligible and w3.setup_path_unprivileged)
 
                 mdl = evaluate_finding_from_structure(

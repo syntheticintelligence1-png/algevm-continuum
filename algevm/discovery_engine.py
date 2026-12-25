@@ -105,6 +105,7 @@ class EngineDiscoveryReport:
     kv_stores_virtualized: list[str] = field(default_factory=list)
     linked_libraries_inlined: list[str] = field(default_factory=list)
     lifted_functions_count: int = 0
+    economic_observables: list[dict[str, Any]] = field(default_factory=list)
     diagnostics: list[str] = field(default_factory=list)
     elapsed_ms: float = 0.0
 
@@ -131,6 +132,7 @@ class EngineDiscoveryReport:
             "skipped_boilerplate": list(self.skipped_boilerplate),
             "elapsed_ms": round(self.elapsed_ms, 1),
             "discovered_conservation_laws": list(self.discovered_conservation_laws),
+            "economic_observables": list(self.economic_observables),
             "anomalies": [a.to_dict() for a in self.anomalies],
         }
 
@@ -433,6 +435,44 @@ class EngineFirstDiscoveryPipeline:
             except Exception:
                 pass
 
+            # 2b-struct. Derive structural tags (caught-call / CEI / access-gap) for every lifted
+            # selector straight from the symbolic summaries, so a swarm worker starts from the
+            # structural shape too. Uses the lifter rather than opcode patterns: a "caught" call
+            # is one where a SUCCEEDED path is still satisfiable with the call's `ok_sym` false,
+            # which is a semantic test and therefore identical across solc and solar codegen.
+            try:
+                from algevm.bytecode_structure import derive_structural_evidence_from_summary
+                from algevm.mdl_novelty import StructuralTagDeriver
+                for fn_key, fs in sr.functions.items():
+                    if fs.contract != art.name:
+                        continue
+                    cc = sr.caller_classes.get(fn_key, "")
+                    ev = derive_structural_evidence_from_summary(fs, caller_class=cc)
+                    if not (ev.has_caught_call or ev.external_call_before_state_write):
+                        continue
+                    tags = StructuralTagDeriver.derive(ev)
+                    if not tags:
+                        continue
+                    anomalies.append(
+                        EngineAnomaly(
+                            anomaly_id=_next_id("STRUCT"),
+                            kind="STRUCTURAL_CAUGHT_CALL" if ev.has_caught_call else "STRUCTURAL_CEI",
+                            priority="HIGH_SIGNAL" if ev.has_caught_call else "MEDIUM_SIGNAL",
+                            contract=art.name,
+                            address=hex(addr),
+                            bytecode_sha256=bsha,
+                            functions=[fs.signature],
+                            concrete_verified=False,
+                            math_summary=(
+                                f"Lifter-derived structural tags for `{fs.signature}`: {tags} "
+                                f"(caller_class={cc or 'UNKNOWN'}, swallows_revert_data={ev.swallows_empty_revert})"
+                            ),
+                            details={"selector": "0x" + fs.selector, "structural_tags": tags, "caller_class": cc},
+                        )
+                    )
+            except Exception as exc:
+                diagnostics.append(f"{art.name}: structural scan skipped ({type(exc).__name__}: {exc})")
+
             # 2c. CEI Dirty Windows (external call preceding real non-ReentrancyGuard SSTORE/KV-write in bytecode)
             from algevm.induction import _is_reentrancy_lock_noop
             from algevm.sym_evm import as_int as _as_int, fold_concrete_keccak as _fold_k
@@ -703,6 +743,20 @@ class EngineFirstDiscoveryPipeline:
             )
         )
 
+        economic_observables: list[dict[str, Any]] = []
+        try:
+            from algevm.observables import ObservableRegistry
+            reg = ObservableRegistry()
+            for o in reg.discover_from_artifacts({sub_contracts[a].name: sub_contracts[a] for a in active_addrs}):
+                economic_observables.append({
+                    "name": o.name, "kind": o.kind, "unit": o.unit,
+                    "source_selectors": list(o.source_selectors),
+                    "source_slots": list(o.source_slots),
+                    "is_composite": o.is_composite,
+                })
+        except Exception as exc:
+            diagnostics.append(f"observable derivation skipped ({type(exc).__name__}: {exc})")
+
         report = EngineDiscoveryReport(
             protocol=self.protocol,
             contracts_analyzed=[sub_contracts[a].name for a in active_addrs],
@@ -716,6 +770,7 @@ class EngineFirstDiscoveryPipeline:
             kv_stores_virtualized=[s.name for s in auto_kv.stores.values()],
             linked_libraries_inlined=sorted(set(linked_libs)),
             lifted_functions_count=lifted_feasible_total,
+            economic_observables=economic_observables,
             diagnostics=diagnostics,
             elapsed_ms=(time.perf_counter() - t0) * 1000.0,
         )

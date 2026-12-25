@@ -307,3 +307,125 @@ def test_composite_solvency_does_not_fake_debt_supply_equivalence():
     # no pair should claim the debt getter and the supply getter are the same quantity
     assert "totalBorrows" not in joined or "totalSupply" not in joined
     assert all("protocol_solvency" != name for name, _, _ in pairs)
+
+
+# ---------------------------------------------------------------------------
+# Bytecode-grounded: compile real Solidity and derive EVERYTHING from bytecode.
+# These fail if the extractors regress to needing hand-built AbiEntry/evidence.
+# ---------------------------------------------------------------------------
+import pytest as _pytest
+
+try:
+    from algevm.compiler import compile_solidity, selector_of
+    _HAVE_SOLC = compile_solidity is not None
+except Exception:
+    _HAVE_SOLC = False
+
+_needs_solc = _pytest.mark.skipif(not _HAVE_SOLC, reason="no solc/solar compiler available")
+
+_ENZ_SRC = """
+pragma solidity ^0.8.20;
+interface IFee { function settle() external; }
+contract Vault {
+  address public owner; address public borrower;
+  uint256 public totalAssets; uint256 public totalSupply; IFee public feeManager;
+  function redeemSharesInKind() external { try feeManager.settle() {} catch {} totalSupply -= 1; }
+  function redeemBubbling() external { feeManager.settle(); totalSupply -= 1; }
+  function grossAssetValue() external view returns (uint256){ return totalAssets; }
+  function ownerSet(uint256 a) external { require(msg.sender==owner); totalAssets=a; }
+  function borrow(uint256 a) external { require(msg.sender==borrower); totalAssets+=a; }
+  function accrue() external { totalAssets = block.timestamp; }
+}
+"""
+
+
+@_needs_solc
+def test_lifter_structural_evidence_distinguishes_caught_from_bubbling():
+    """Compile real Solidity, lift it, and derive the structural shape with NO hand-set flags.
+
+    The caught-vs-bubbling distinction is the ENZ-SEAM1 core, and it must be a semantic test
+    (a succeeded path satisfiable with the sub-call's ok_sym false), not an opcode pattern,
+    so it holds whichever compiler produced the bytecode.
+    """
+    from algevm.stitcher import MultiContractStitcher
+    from algevm.bytecode_structure import derive_structural_evidence_from_summary
+    from algevm.mdl_novelty import StructuralTagDeriver, MDLNoveltyGate, evaluate_finding_from_structure
+
+    art = compile_solidity({"V.sol": _ENZ_SRC})["Vault"]
+    addr = 0xBEEF
+    sr = MultiContractStitcher({addr: art}).build_coupling_report(skip_abi_views=True)
+    by_sig = {fs.signature: (k, fs) for k, fs in sr.functions.items()}
+
+    k_c, fs_caught = by_sig["redeemSharesInKind()"]
+    ev_caught = derive_structural_evidence_from_summary(
+        fs_caught, caller_class=sr.caller_classes.get(k_c, "")
+    )
+    assert ev_caught.has_caught_call is True
+    assert ev_caught.fee_or_settlement_rolled_back is True
+
+    k_b, fs_bubble = by_sig["redeemBubbling()"]
+    ev_bubble = derive_structural_evidence_from_summary(
+        fs_bubble, caller_class=sr.caller_classes.get(k_b, "")
+    )
+    assert ev_bubble.has_caught_call is False, "a bubbling call must not be reported as caught"
+
+    tags = StructuralTagDeriver.derive(ev_caught)
+    assert {"fee_skip", "hook_bypass"} <= set(tags)
+
+    verdict = evaluate_finding_from_structure(
+        MDLNoveltyGate(), finding_id="ENZ-LIFT", description="caught fee hook, derived from lifter",
+        evidence=ev_caught, k_irred=3, live_armed_instances=10, setup_unprivileged=True,
+    )
+    assert verdict.is_moat_unique is False
+
+
+@_needs_solc
+def test_caller_class_drives_wall3_privilege_without_hand_labels():
+    from algevm.stitcher import MultiContractStitcher
+    from algevm.bytecode_structure import derive_guard_evidence_from_caller_class
+    from algevm.wall3_oracle import classify_caller_role_from_guards
+
+    art = compile_solidity({"V.sol": _ENZ_SRC})["Vault"]
+    addr = 0xBEEF
+    sr = MultiContractStitcher({addr: art}).build_coupling_report(skip_abi_views=True)
+
+    roles = {}
+    for k, fs in sr.functions.items():
+        g = derive_guard_evidence_from_caller_class(
+            fs.signature, sr.caller_classes.get(k, ""), contract=fs.contract
+        )
+        roles[fs.signature] = classify_caller_role_from_guards(g)
+
+    # a sender-gated setter must NOT be classified as unprivileged/autonomous
+    assert roles["ownerSet(uint256)"].is_unprivileged_or_autonomous is False
+    assert roles["borrow(uint256)"].is_unprivileged_or_autonomous is False
+    # an open entrypoint must be
+    assert roles["accrue()"].caller_role == "UNPRIVILEGED_EOA"
+
+
+@_needs_solc
+def test_observables_derived_from_real_artifact_abi():
+    from algevm.observables import ObservableRegistry
+    art = compile_solidity({"V.sol": _ENZ_SRC})["Vault"]
+    found = ObservableRegistry().discover_from_artifacts({"Vault": art})
+    names = {o.name for o in found}
+    assert "total_assets" in names and "total_supply" in names
+    assert any("grossAssetValue" in n for n in names)   # off-list getter survives
+    # reads_slots derived from storage layout for the matching public getter
+    ta = next(o for o in found if o.name == "total_assets")
+    assert ta.source_slots  # non-empty: slot derived, not hand-passed
+
+
+@_needs_solc
+def test_discovery_pipeline_emits_bytecode_structural_anomaly_and_observables():
+    from algevm.discovery_engine import EngineFirstDiscoveryPipeline
+    art = compile_solidity({"V.sol": _ENZ_SRC})["Vault"]
+    art.address = 0x1234
+    rep = EngineFirstDiscoveryPipeline({0x1234: art}, protocol="t").run(
+        run_diff_calculus=False, run_compiled_detectors=False
+    )
+    struct = [a for a in rep.anomalies if a.kind == "STRUCTURAL_CAUGHT_CALL"]
+    assert any("redeemSharesInKind" in (a.functions[0] if a.functions else "") for a in struct), \
+        f"expected a lifter-derived caught-call anomaly, got {[(a.kind, a.functions) for a in rep.anomalies]}"
+    obs_names = {o["name"] for o in rep.economic_observables}
+    assert "total_assets" in obs_names

@@ -207,6 +207,24 @@ class ObservableRegistry:
                 out[name] = state[name]
         return out
 
+    def discover_from_artifacts(
+        self,
+        artifacts: Dict[str, Any],
+        *,
+        include_unclassified: bool = True,
+    ) -> List[EconomicObservable]:
+        """Derive observables directly from compiled/deployed ContractArtifact objects.
+
+        This is the real end-to-end entrypoint: it reads each artifact's `abi` (the standard
+        Solidity ABI JSON that a compiler or a verified deployed contract already ships) and
+        the storage layout, converts them to `AbiEntry` descriptors with `abi_entries_from_artifact`,
+        then runs the same structural `discover_from_abi`. No hand-written AbiEntry lists.
+        """
+        contract_abis: Dict[str, Sequence[AbiEntry]] = {}
+        for cname, art in artifacts.items():
+            contract_abis[cname] = abi_entries_from_artifact(art)
+        return self.discover_from_abi(contract_abis, include_unclassified=include_unclassified)
+
     def discover_from_abi(
         self,
         contract_abis: Dict[str, Sequence["AbiEntry"]],
@@ -370,3 +388,42 @@ class ObservableRegistry:
             for sel in self._obs["share_price"].source_selectors:
                 pairs.append(("nav_vs_quoted_share_price", sel, "derived:total_assets/total_supply"))
         return pairs
+
+
+def abi_entries_from_artifact(artifact: Any) -> List["AbiEntry"]:
+    """Convert a ContractArtifact (or any object exposing `.abi` and `.storage_by_name`) into
+    structural AbiEntry descriptors.
+
+    Inputs/outputs/mutability come straight from the ABI JSON. `reads_slots` is derived
+    structurally: a Solidity public state variable generates a getter whose name equals the
+    variable, so a zero-arg getter whose name matches a storage field is known to read that
+    slot. This is a real bytecode/layout-grounded signal, not a hand-passed slot list.
+    """
+    abi = getattr(artifact, "abi", None) or []
+    storage_by_name = getattr(artifact, "storage_by_name", {}) or {}
+    entries: List[AbiEntry] = []
+    for item in abi:
+        if not isinstance(item, dict) or item.get("type") != "function":
+            continue
+        name = str(item.get("name", ""))
+        if not name:
+            continue
+        inputs = tuple(_abi_type_str(i) for i in (item.get("inputs") or []))
+        outputs = tuple(_abi_type_str(o) for o in (item.get("outputs") or []))
+        mut = str(item.get("stateMutability", "nonpayable"))
+        reads: Tuple[str, ...] = ()
+        if len(inputs) == 0 and name in storage_by_name:
+            fld = storage_by_name[name]
+            reads = (hex(getattr(fld, "slot", 0)),)
+        entries.append(AbiEntry(name=name, inputs=inputs, outputs=outputs,
+                                state_mutability=mut, reads_slots=reads))
+    return entries
+
+
+def _abi_type_str(param: Dict[str, Any]) -> str:
+    """Canonical selector type string for one ABI input/output dict (tuple/array aware)."""
+    t = str(param.get("type", "")).strip()
+    if t.startswith("tuple"):
+        comps = ",".join(_abi_type_str(c) for c in (param.get("components") or []))
+        return f"({comps}){t[5:]}"
+    return t

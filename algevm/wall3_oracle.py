@@ -26,6 +26,8 @@ from fractions import Fraction
 import json
 import math
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+import time
+import urllib.error
 import urllib.request
 
 import z3
@@ -915,6 +917,52 @@ def classify_caller_role_from_guards(ev: GuardEvidence) -> SetupStep:
                      description=f"derived from guard structure of {ev.function_sig}")
 
 
+def _sole_address_in_log(log: Dict[str, Any]) -> str:
+    """Return the only address in a deployment log; raise if the choice would be a guess."""
+    data = log.get("data", "0x")[2:]
+    words = [t[2:] for t in log.get("topics", [])[1:]] + [data[i:i + 64] for i in range(0, len(data), 64)]
+    # A small integer (an index, a fee) also has 12 leading zero bytes, so require a large value.
+    found = {w[-40:] for w in words if len(w) == 64 and int(w[:24], 16) == 0 and int(w, 16) >= 1 << 96}
+    if len(found) != 1:
+        raise ValueError(
+            f"deployment log contains {len(found)} possible addresses; pass instance_address_from_log to pick the instance"
+        )
+    return "0x" + found.pop()
+
+
+def _rpc(rpc_url: str, method: str, params: List[Any], timeout_s: float) -> Any:
+    payload = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode("utf-8")
+    req = urllib.request.Request(rpc_url, data=payload, headers={"Content-Type": "application/json"})
+    for attempt in range(6):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+                out = json.loads(resp.read().decode("utf-8"))
+            break
+        except urllib.error.HTTPError as exc:
+            if exc.code == 429 and attempt < 5:
+                time.sleep(0.5 * 2**attempt)
+                continue
+            # Providers explain range and plan limits in the body, which HTTPError hides.
+            raise RuntimeError(f"{method} HTTP {exc.code}: {exc.read().decode('utf-8', 'replace')[:500]}") from None
+    if "error" in out:
+        raise RuntimeError(f"{method} error: {out['error']}")
+    return out.get("result")
+
+
+def _block_number(rpc_url: str, block: Any, timeout_s: float) -> int:
+    """Resolve an int, a hex string, or a tag such as "latest" or "finalized" to a block number."""
+    if isinstance(block, int):
+        return block
+    if block.startswith("0x"):
+        return int(block, 16)
+    if block == "latest":
+        return int(_rpc(rpc_url, "eth_blockNumber", [], timeout_s), 16)
+    header = _rpc(rpc_url, "eth_getBlockByNumber", [block, False], timeout_s)
+    if not header:
+        raise RuntimeError(f"RPC returned no block for {block!r}")
+    return int(header["number"], 16)
+
+
 def enumerate_live_instances_via_logs(
     rpc_url: str,
     factory_address: str,
@@ -927,38 +975,36 @@ def enumerate_live_instances_via_logs(
     tvl_from_state: Optional[Callable[[Dict[str, Any]], float]] = None,
     protocol: str = "",
     max_logs: int = 100000,
+    max_block_span: Optional[int] = None,
     timeout_s: float = 20.0,
 ) -> List[DeployedInstanceState]:
     """Enumerate EVERY deployed instance by reading the factory's deployment logs read-only
     (`eth_getLogs`), rather than extrapolating from one hydrated instance (the ARB-01 miss).
 
-    `instance_address_from_log` extracts the new instance address from a log (default: last
-    32 bytes of the first indexed topic / data). `hydrate_state` pulls each instance's live
+    `instance_address_from_log` extracts the new instance address from a log. The default only
+    works when the log holds a single address and raises otherwise. `max_block_span` splits the
+    range into requests of at most that many blocks, for providers that cap it. More than
+    `max_logs` logs raises, because a partial list would look complete. `hydrate_state` pulls each instance's live
     getters read-only. Strictly Wall-1: zero writes, zero tx broadcast.
     """
-    def _default_addr(log: Dict[str, Any]) -> str:
-        topics = log.get("topics", [])
-        if len(topics) >= 2:
-            return "0x" + topics[1][-40:]
-        data = log.get("data", "0x")
-        return "0x" + data[-40:]
-
-    extract = instance_address_from_log or _default_addr
-    payload = json.dumps({
-        "jsonrpc": "2.0", "id": 1, "method": "eth_getLogs",
-        "params": [{
-            "address": factory_address,
-            "topics": [deployment_event_topic0],
-            "fromBlock": hex(from_block) if isinstance(from_block, int) else from_block,
-            "toBlock": to_block,
-        }],
-    }).encode("utf-8")
-    req = urllib.request.Request(rpc_url, data=payload, headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-        out = json.loads(resp.read().decode("utf-8"))
-    if "error" in out:
-        raise RuntimeError(f"eth_getLogs error: {out['error']}")
-    logs = out.get("result", [])[:max_logs]
+    extract = instance_address_from_log or _sole_address_in_log
+    query = {"address": factory_address, "topics": [deployment_event_topic0]}
+    if max_block_span is None:
+        ranges = [(hex(from_block) if isinstance(from_block, int) else from_block, to_block)]
+    else:
+        if max_block_span < 1:
+            raise ValueError("max_block_span must be at least 1")
+        start = _block_number(rpc_url, from_block, timeout_s)
+        end = _block_number(rpc_url, to_block, timeout_s)
+        ranges = (
+            (hex(lo), hex(min(lo + max_block_span - 1, end)))
+            for lo in range(start, end + 1, max_block_span)
+        )
+    logs: List[Dict[str, Any]] = []
+    for lo, hi in ranges:
+        logs.extend(_rpc(rpc_url, "eth_getLogs", [{**query, "fromBlock": lo, "toBlock": hi}], timeout_s) or [])
+        if len(logs) > max_logs:
+            raise RuntimeError(f"more than max_logs={max_logs} deployment logs; raise the limit to enumerate all of them")
 
     instances: List[DeployedInstanceState] = []
     seen: set = set()

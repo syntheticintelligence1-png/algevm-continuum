@@ -176,9 +176,9 @@ def test_enumerate_instances_from_logs_reads_all_deployments():
     fake_logs = {
         "jsonrpc": "2.0", "id": 1,
         "result": [
-            {"topics": ["0xdeploytopic", "0x" + "11" * 32], "data": "0x"},
-            {"topics": ["0xdeploytopic", "0x" + "22" * 32], "data": "0x"},
-            {"topics": ["0xdeploytopic", "0x" + "11" * 32], "data": "0x"},  # dup -> collapsed
+            {"topics": ["0xdeploytopic", "0x" + "00" * 12 + "11" * 20], "data": "0x"},
+            {"topics": ["0xdeploytopic", "0x" + "00" * 12 + "22" * 20], "data": "0x"},
+            {"topics": ["0xdeploytopic", "0x" + "00" * 12 + "11" * 20], "data": "0x"},  # dup -> collapsed
         ],
     }
 

@@ -477,3 +477,4 @@ def derive_guard_evidence_from_caller_class(
         only_block_timestamp_or_number_drift=bool(autonomous_drift and cc == "PERMISSIONLESS_EOA"),
         any_eoa_callable=(cc == "PERMISSIONLESS_EOA"),
     )
+

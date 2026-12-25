@@ -212,6 +212,7 @@ class ObservableRegistry:
         artifacts: Dict[str, Any],
         *,
         include_unclassified: bool = True,
+        verified_read_slots: Optional[Dict[str, Dict[str, Sequence[int]]]] = None,
     ) -> List[EconomicObservable]:
         """Derive observables directly from compiled/deployed ContractArtifact objects.
 
@@ -222,7 +223,9 @@ class ObservableRegistry:
         """
         contract_abis: Dict[str, Sequence[AbiEntry]] = {}
         for cname, art in artifacts.items():
-            contract_abis[cname] = abi_entries_from_artifact(art)
+            contract_abis[cname] = abi_entries_from_artifact(
+                art, verified_read_slots=(verified_read_slots or {}).get(cname)
+            )
         return self.discover_from_abi(contract_abis, include_unclassified=include_unclassified)
 
     def discover_from_abi(
@@ -390,14 +393,20 @@ class ObservableRegistry:
         return pairs
 
 
-def abi_entries_from_artifact(artifact: Any) -> List["AbiEntry"]:
+def abi_entries_from_artifact(
+    artifact: Any,
+    *,
+    verified_read_slots: Optional[Dict[str, Sequence[int]]] = None,
+) -> List["AbiEntry"]:
     """Convert a ContractArtifact (or any object exposing `.abi` and `.storage_by_name`) into
     structural AbiEntry descriptors.
 
-    Inputs/outputs/mutability come straight from the ABI JSON. `reads_slots` is derived
-    structurally: a Solidity public state variable generates a getter whose name equals the
-    variable, so a zero-arg getter whose name matches a storage field is known to read that
-    slot. This is a real bytecode/layout-grounded signal, not a hand-passed slot list.
+    Inputs/outputs/mutability come straight from the ABI JSON.
+
+    `reads_slots` is populated only from `verified_read_slots` (selector -> slots), which the
+    caller obtains from the symbolic lifter's per-path `read_slots`. It is deliberately NOT
+    inferred by matching the function name against the storage layout: that would credit a
+    custom getter sharing an inherited private field's name with reading that field.
     """
     abi = getattr(artifact, "abi", None) or []
     storage_by_name = getattr(artifact, "storage_by_name", {}) or {}
@@ -411,10 +420,14 @@ def abi_entries_from_artifact(artifact: Any) -> List["AbiEntry"]:
         inputs = tuple(_abi_type_str(i) for i in (item.get("inputs") or []))
         outputs = tuple(_abi_type_str(o) for o in (item.get("outputs") or []))
         mut = str(item.get("stateMutability", "nonpayable"))
+        # Storage dependency is only recorded when a VERIFIED read-set says this selector
+        # reads the slot. Matching the function name against the storage layout is unsound:
+        # a custom getter may share a name with an inherited private field it never reads.
         reads: Tuple[str, ...] = ()
-        if len(inputs) == 0 and name in storage_by_name:
-            fld = storage_by_name[name]
-            reads = (hex(getattr(fld, "slot", 0)),)
+        sel = f"{name}({','.join(inputs)})"
+        if verified_read_slots and sel in verified_read_slots:
+            reads = tuple(hex(int(x)) for x in verified_read_slots[sel])
+
         entries.append(AbiEntry(name=name, inputs=inputs, outputs=outputs,
                                 state_mutability=mut, reads_slots=reads))
     return entries

@@ -405,15 +405,19 @@ def test_caller_class_drives_wall3_privilege_without_hand_labels():
 
 @_needs_solc
 def test_observables_derived_from_real_artifact_abi():
-    from algevm.observables import ObservableRegistry
+    from algevm.observables import ObservableRegistry, abi_entries_from_artifact
     art = compile_solidity({"V.sol": _ENZ_SRC})["Vault"]
     found = ObservableRegistry().discover_from_artifacts({"Vault": art})
     names = {o.name for o in found}
     assert "total_assets" in names and "total_supply" in names
     assert any("grossAssetValue" in n for n in names)   # off-list getter survives
-    # reads_slots derived from storage layout for the matching public getter
-    ta = next(o for o in found if o.name == "total_assets")
-    assert ta.source_slots  # non-empty: slot derived, not hand-passed
+
+    # reads_slots is only populated from a VERIFIED read-set, never a name match
+    plain = {e.name: e for e in abi_entries_from_artifact(art)}
+    assert all(e.reads_slots == () for e in plain.values())
+    vrs = {"totalAssets()": [2]}
+    with_reads = {e.name: e for e in abi_entries_from_artifact(art, verified_read_slots=vrs)}
+    assert with_reads["totalAssets"].reads_slots == ("0x2",)
 
 
 @_needs_solc
@@ -429,3 +433,40 @@ def test_discovery_pipeline_emits_bytecode_structural_anomaly_and_observables():
         f"expected a lifter-derived caught-call anomaly, got {[(a.kind, a.functions) for a in rep.anomalies]}"
     obs_names = {o["name"] for o in rep.economic_observables}
     assert "total_assets" in obs_names
+
+
+@_needs_solc
+def test_custom_getter_sharing_a_field_name_is_not_credited_with_reading_it():
+    """Without a verified read-set, a name match alone must NOT attribute any slot."""
+    from algevm.observables import abi_entries_from_artifact
+    src = """
+    pragma solidity ^0.8.20;
+    contract Base { uint256 private hidden; uint256 public shown; }
+    contract Child is Base {
+        uint256 public other;
+        function hidden() external view returns (uint256) { return other; }
+    }
+    """
+    art = compile_solidity({"C.sol": src})["Child"]
+    entries = {e.name: e for e in abi_entries_from_artifact(art)}
+    # name match alone attributes nothing (sound-by-default)
+    assert entries["hidden"].reads_slots == ()
+    assert entries["shown"].reads_slots == ()
+    # only an explicit verified read-set attributes a slot, and only for the selector that reads it
+    vrs = {"hidden()": [2]}  # the custom getter actually reads `other` at slot 2
+    with_reads = {e.name: e for e in abi_entries_from_artifact(art, verified_read_slots=vrs)}
+    assert with_reads["hidden"].reads_slots == ("0x2",)
+    assert "0x0" not in with_reads["hidden"].reads_slots  # never the inherited `hidden` slot
+
+
+@_needs_solc
+def test_same_named_deployments_do_not_drop_observables():
+    """Two deployments of the same contract must not collide into one observable set."""
+    from algevm.observables import ObservableRegistry
+    art = compile_solidity({"V.sol": _ENZ_SRC})["Vault"]
+    found = ObservableRegistry().discover_from_artifacts(
+        {"Vault@0x1": art, "Vault@0x2": art}
+    )
+    sels = {s for o in found for s in o.source_selectors}
+    assert any(s.startswith("Vault@0x1.") for s in sels)
+    assert any(s.startswith("Vault@0x2.") for s in sels)

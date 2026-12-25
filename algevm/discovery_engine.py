@@ -747,7 +747,33 @@ class EngineFirstDiscoveryPipeline:
         try:
             from algevm.observables import ObservableRegistry
             reg = ObservableRegistry()
-            for o in reg.discover_from_artifacts({sub_contracts[a].name: sub_contracts[a] for a in active_addrs}):
+            # Key by name@address, not name: two deployments of the same contract would
+            # otherwise collide in the dict and one's unique getters would vanish.
+            artifacts_by_label = {
+                f"{sub_contracts[a].name}@{hex(a)}": sub_contracts[a] for a in active_addrs
+            }
+            # Storage dependencies come from the lifter's per-path read-set, never from
+            # matching a getter's name against the storage layout.
+            read_slots_by_label: dict[str, dict[str, list[int]]] = {}
+            from algevm.sym_evm import as_int as _asi, fold_concrete_keccak as _fck
+            for a in active_addrs:
+                label = f"{sub_contracts[a].name}@{hex(a)}"
+                per_sel: dict[str, list[int]] = {}
+                for fs in joint_functions.values():
+                    if fs.contract != sub_contracts[a].name:
+                        continue
+                    slots: set[int] = set()
+                    for ps in fs.success_paths:
+                        for rs in (ps.read_slots or []):
+                            v = _asi(_fck(rs))
+                            if v is not None and v < (1 << 32):
+                                slots.add(v)
+                    if slots:
+                        per_sel[fs.signature] = sorted(slots)
+                read_slots_by_label[label] = per_sel
+            for o in reg.discover_from_artifacts(
+                artifacts_by_label, verified_read_slots=read_slots_by_label
+            ):
                 economic_observables.append({
                     "name": o.name, "kind": o.kind, "unit": o.unit,
                     "source_selectors": list(o.source_selectors),

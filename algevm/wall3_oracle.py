@@ -21,7 +21,7 @@ Core Principle (Spec Invariant #2):
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 import json
 import math
@@ -32,6 +32,8 @@ import urllib.error
 import urllib.request
 
 import z3
+
+from algevm.coverage import AxisCoverage, describe
 
 
 # ============================================================================
@@ -87,6 +89,7 @@ class ArmingCadenceReport:
     duty_cycle: float      # fraction of wall-clock the instance is armed, window_s / period_s in [0,1]
     temporal_class: str
     note: str = ""
+    history_span_s: float = 0.0  # how much history was searched for onsets
 
 
 def reconstruct_arming_cadence(
@@ -97,6 +100,7 @@ def reconstruct_arming_cadence(
     now_ts: int,
     min_onsets_for_recurring: int = 3,
     max_period_cv: float = 0.5,
+    history_start_ts: Optional[int] = None,
 ) -> ArmingCadenceReport:
     """Turn a read-only history of arming onsets into a cadence verdict.
 
@@ -108,10 +112,12 @@ def reconstruct_arming_cadence(
     ts = sorted(int(t) for t in arming_onset_timestamps)
     n = len(ts)
     win = float(armed_window_s)
+    start = history_start_ts if history_start_ts is not None else (ts[0] if ts else int(now_ts))
+    span = float(max(0, int(now_ts) - int(start)))
     if n == 0:
         return ArmingCadenceReport(
             instance_id, 0, False, False, 0.0, win, 0.0,
-            TEMPORAL_NEVER_OBSERVED, "no arming onset in history window",
+            TEMPORAL_NEVER_OBSERVED, "no arming onset in history window", span,
         )
     last = ts[-1]
     now = int(now_ts)
@@ -138,7 +144,7 @@ def reconstruct_arming_cadence(
         f"armed_now={armed_now} recurring={recurring}"
     )
     return ArmingCadenceReport(
-        instance_id, n, armed_now, recurring, period, win, duty, tclass, note,
+        instance_id, n, armed_now, recurring, period, win, duty, tclass, note, span,
     )
 
 
@@ -175,6 +181,7 @@ class Wall3ReachabilityReport:
     verdict: str
     cadence_armed_instances: int = 0
     undersampled_instances: int = 0
+    coverage: Dict[str, Any] = field(default_factory=describe)
     instance_breakdown: List[InstanceArmingStatus] = field(default_factory=list)
     diagnostics: str = ""
 
@@ -191,6 +198,7 @@ class Wall3ReachabilityReport:
             "privileged_setup_blockers": list(self.privileged_setup_blockers),
             "payable_live_eligible": self.payable_live_eligible,
             "verdict": self.verdict,
+            "coverage": self.coverage,
             "diagnostics": self.diagnostics,
         }
 
@@ -230,11 +238,15 @@ class Wall3LiveReachabilityOracle:
         min_armed_tvl_usd: float = 1000.0,
         arming_history: Optional[Dict[str, ArmingCadenceReport]] = None,
         arming_is_time_dependent: bool = False,
+        coverage: Sequence[AxisCoverage] = (),
     ) -> Wall3ReachabilityReport:
         """
         Enumerate EVERY live deployed instance and verify BOTH:
           (a) whether >= 1 live instance is currently armed or unprivileged-drivable, AND
           (b) whether the state-setup path crosses any privileged/counterparty gate.
+
+        `coverage` declares how far each axis was varied. Unless every registered axis is
+        covered, finding nothing armed is `ARMING_UNDERSAMPLED`, not `ZERO_LIVE_ARMED_LATENT`.
         """
         priv_blockers = [
             f"{st.contract + '.' if st.contract else ''}{st.function_sig}[role={st.caller_role}]"
@@ -265,7 +277,7 @@ class Wall3LiveReachabilityOracle:
                 # A log-inferred window is not observed state, so it still needs an open setup path.
                 armed_now = snapshot_armed or (cad.armed_now and setup_unpriv)
                 periodic = (not armed_now) and tclass == TEMPORAL_PERIODIC
-                undersampled = False
+                undersampled = cad.history_span_s < 2 * cad.window_s
             else:
                 armed_now = snapshot_armed
                 periodic = False
@@ -325,6 +337,20 @@ class Wall3LiveReachabilityOracle:
                 )
             )
 
+        rows = {c.axis: c for c in coverage}
+        if "instance" in rows:
+            rows["instance"] = replace(rows["instance"], sampled=len({i.address.lower() for i in instances}),
+                                       exhaustive=False)
+        # Time is measured from the histories supplied, unless the condition is declared static.
+        spans = [history[i.instance_id].history_span_s for i in instances if i.instance_id in history]
+        if history or arming_is_time_dependent:
+            full = bool(instances) and len(spans) == len(instances) and all(
+                history[i.instance_id].history_span_s >= 2 * history[i.instance_id].window_s for i in instances
+            )
+            rows["time"] = AxisCoverage("time", len(spans), exhaustive=full,
+                                        basis=f"onset history, shortest span {min(spans, default=0.0):.0f}s")
+        scope = describe(rows.values())
+
         if armed_count > 0 and armed_tvl >= min_armed_tvl_usd:
             verdict = "LIVE_ARMED_UNPRIVILEGED"
             eligible = True
@@ -337,8 +363,7 @@ class Wall3LiveReachabilityOracle:
         elif not setup_unpriv:
             verdict = "PRIVILEGED_SETUP_ONLY"
             eligible = False
-        elif undersampled_count > 0:
-            # NOT a cleanliness claim: arming is time-dependent and we only sampled one block.
+        elif undersampled_count > 0 or scope["unsampled_axes"]:
             verdict = "ARMING_UNDERSAMPLED"
             eligible = False
         else:
@@ -349,6 +374,7 @@ class Wall3LiveReachabilityOracle:
             f"[{verdict}] enumerated={len(instances)} live instances: "
             f"armed_now={armed_count}, cadence_armed={cadence_count}, "
             f"drivable_unpriv={drivable_count}, undersampled={undersampled_count}, "
+            f"unsampled_axes={scope['unsampled_axes']}, "
             f"armed_tvl=${armed_tvl:,.2f}, setup_unpriv={setup_unpriv}, "
             f"blockers={priv_blockers} -> payable_live_eligible={eligible}"
         )
@@ -364,6 +390,7 @@ class Wall3LiveReachabilityOracle:
             verdict=verdict,
             cadence_armed_instances=cadence_count,
             undersampled_instances=undersampled_count,
+            coverage=scope,
             instance_breakdown=breakdown,
             diagnostics=diag,
         )
@@ -1239,7 +1266,18 @@ def cadence_from_logs(
         if not header:
             raise RuntimeError("RPC returned no block for 'latest'")
         now_ts = int(header["timestamp"], 16)
-    return reconstruct_arming_cadence(
-        instance_id, onsets, armed_window_s=armed_window_s, now_ts=now_ts,
+    start = _block_number(rpc_url, from_block, timeout_s)
+    first = _rpc(rpc_url, "eth_getBlockByNumber", [hex(start), False], timeout_s)
+    if not first:
+        raise RuntimeError(f"RPC returned no block for {start}")
+    end = _rpc(rpc_url, "eth_getBlockByNumber", [hex(_block_number(rpc_url, to_block, timeout_s)), False], timeout_s)
+    if not end:
+        raise RuntimeError(f"RPC returned no block for {to_block!r}")
+    start_ts = int(first["timestamp"], 16)
+    rep = reconstruct_arming_cadence(
+        instance_id, onsets, armed_window_s=armed_window_s, now_ts=now_ts, history_start_ts=start_ts,
         min_onsets_for_recurring=min_onsets_for_recurring, max_period_cv=max_period_cv,
     )
+    # Logs were only read up to `to_block`, which may be well before now.
+    rep.history_span_s = float(max(0, int(end["timestamp"], 16) - start_ts))
+    return rep

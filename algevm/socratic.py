@@ -111,6 +111,7 @@ class SocraticConjecture:
     targets: list[str] = field(default_factory=list)  # "Contract.fn(args)" this conjecture is about
     prediction: str = ""                # What the engine is expected to return, sealed before running it
     kill_condition: str = ""            # The result that would make the agent abandon the conjecture
+    coverage: list[Any] = field(default_factory=list)  # AxisCoverage rows behind a negative verdict
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -127,6 +128,7 @@ class SocraticConjecture:
             "targets": list(self.targets),
             "prediction": self.prediction,
             "kill_condition": self.kill_condition,
+            "coverage": [c.to_dict() if hasattr(c, "to_dict") else dict(c) for c in self.coverage],
         }
 
 
@@ -228,6 +230,7 @@ class SocraticDialecticLedger:
         status: str,
         algevm_receipt_ids: list[str],
         obstruction_summary: str = "",
+        coverage: list[Any] | None = None,
     ) -> str | None:
         if conjecture_id not in self.conjectures:
             raise KeyError(f"Unknown conjecture_id {conjecture_id!r}")
@@ -247,6 +250,7 @@ class SocraticDialecticLedger:
             )
         conj = self.conjectures[conjecture_id]
         conj.status = status
+        conj.coverage = list(coverage or [])
         for rid in algevm_receipt_ids:
             if rid and rid not in conj.algevm_receipt_ids:
                 conj.algevm_receipt_ids.append(rid)

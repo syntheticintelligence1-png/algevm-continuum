@@ -2,6 +2,7 @@
 keeper-cadence arming (the Yearn auction miss). These tests pin the fix."""
 import pytest
 
+from algevm.coverage import AXES, AxisCoverage
 from algevm.wall3_oracle import (
     ArmingCadenceReport,
     DeployedInstanceState,
@@ -87,15 +88,16 @@ def test_cold_snapshot_without_history_is_undersampled_not_latent():
     assert rep.verdict != "ZERO_LIVE_ARMED_LATENT"
 
 
-def test_cold_snapshot_not_time_dependent_is_still_latent():
+def test_cold_snapshot_is_latent_only_when_every_axis_was_covered():
     rep = W3.evaluate_all_instances(
         finding_id="F",
         instances=[_inst()],
         is_armed_fn=lambda st: False,
         setup_steps=[UNPRIV],
-        arming_is_time_dependent=False,
+        coverage=[AxisCoverage(a, 1, 1, basis="fixture") for a in AXES],
     )
     assert rep.verdict == "ZERO_LIVE_ARMED_LATENT"
+    assert rep.coverage["scope"] == "ABSENT_IN_SAMPLED_SCOPE"
 
 
 def test_periodic_cadence_history_makes_cold_snapshot_payable():
@@ -206,7 +208,8 @@ def test_cadence_from_logs_mines_onsets_and_classifies(monkeypatch):
             if params[0] == "latest":
                 return {"number": hex(kicks[-1][0] + 50), "timestamp": hex(kicks[-1][1] + AUCTION_LENGTH + 10)}
             bn = int(params[0], 16)
-            return {"number": params[0], "timestamp": hex(ts_map[bn])}
+            ts = {0: base - 10_000, kicks[-1][0] + 50: kicks[-1][1] + 50}.get(bn) or ts_map[bn]
+            return {"number": params[0], "timestamp": hex(ts)}
         raise AssertionError(method)
 
     monkeypatch.setattr(w3, "_rpc", fake_rpc)
@@ -217,8 +220,9 @@ def test_cadence_from_logs_mines_onsets_and_classifies(monkeypatch):
     assert cad.onset_count == 6
     assert cad.temporal_class in (TEMPORAL_PERIODIC, TEMPORAL_INTERMITTENT)
     assert cad.period_s > 0
-    # one block-header read per distinct kick block (+1 for "now")
-    assert calls["blocks"] == 7
+    assert cad.history_span_s == 5 * 75_600 + 50 + 10_000  # start to `to_block`, not to now
+    # one block-header read per distinct kick block (+3 for now, start and end)
+    assert calls["blocks"] == 9
 
 
 def test_stopped_schedule_is_not_payable():

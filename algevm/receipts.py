@@ -22,6 +22,8 @@ import os
 from pathlib import Path
 from typing import Any
 
+from algevm.coverage import attach, coverage_violations, undersampled_receipts
+
 
 VALID_RECEIPT_KINDS = {
     "preflight",
@@ -130,7 +132,7 @@ class ReceiptLedger:
         eff_role = role or self.role
         eff_agent = agent_id or self.agent_id
         # Normalize payload through JSON round-trip so hash is 100% reproducible on disk reload
-        norm_payload = json.loads(json.dumps(payload, default=str))
+        norm_payload = attach(json.loads(json.dumps(payload, default=str)))
         digest = compute_receipt_sha256(kind, eff_role, eff_agent, norm_payload)
         seq = self._next_seq(kind)
         receipt_id = f"{kind}_{seq:04d}_{digest[:10]}"
@@ -191,6 +193,7 @@ class V9GateReport:
     distinct_agents: list[str] = field(default_factory=list)
     violations: list[dict[str, Any]] = field(default_factory=list)
     summary: str = ""
+    undersampled_absences: dict[str, list[str]] = field(default_factory=dict)  # axis -> receipt ids
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -203,6 +206,7 @@ class V9GateReport:
             "distinct_agents": list(self.distinct_agents),
             "violations": list(self.violations),
             "summary": self.summary,
+            "undersampled_absences": {k: list(v) for k, v in self.undersampled_absences.items()},
         }
 
 
@@ -726,6 +730,7 @@ def verify_v9_receipt_gate(
         from algevm.steering import steering_violations
 
         violations.extend(steering_violations(valid))
+        violations.extend(coverage_violations(valid))
 
     passed = len(violations) == 0
     summary = (
@@ -742,4 +747,5 @@ def verify_v9_receipt_gate(
         distinct_agents=sorted(agents),
         violations=violations,
         summary=summary,
+        undersampled_absences=undersampled_receipts(valid),
     )

@@ -70,7 +70,8 @@ sess.propose_conjecture(
     prediction="...", kill_condition="...",
 )
 # ...run the engine, then:
-sess.record_conjecture_verdict("C1", status="REFUTED_LATENT", algevm_receipt_ids=[...], obstruction_summary="...")
+sess.record_conjecture_verdict("C1", status="REFUTED_LATENT", algevm_receipt_ids=[...], obstruction_summary="...",
+    coverage=[AxisCoverage("instance", sampled=3, total=22, basis="factory logs, receipt <id>")])  # stays UNDERSAMPLED
 
 # 1. Certify 2-line algebraic spec summaries for nonlinear loops (sqrt/mulDiv512/AMM) -> 0 loop truncation!
 sess.certify_and_register_spec_summary(

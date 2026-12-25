@@ -491,6 +491,9 @@ def __getattr__(name: str):
     if name in _mdl:
         from algevm import mdl_novelty
         return getattr(mdl_novelty, name)
+    if name in {"AxisCoverage", "register_axis"}:
+        from algevm import coverage
+        return getattr(coverage, name)
     if name in _w3:
         from algevm import wall3_oracle
         return getattr(wall3_oracle, name)

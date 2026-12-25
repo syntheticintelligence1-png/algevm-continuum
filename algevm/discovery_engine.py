@@ -44,6 +44,7 @@ from algevm.kv_store import (
 from algevm.novelty_objective import MOAT_TIER_ORDER, NoveltyIrreducibilityEngine
 from algevm.receipts import ReceiptLedger
 from algevm.shock_engine import scan_high_impact_sinks
+from algevm.coverage import AXES
 from algevm.mdl_novelty import MDLNoveltyGate
 from algevm.steering import qualified_function
 from algevm.stitcher import MultiContractStitcher, SeamReport
@@ -207,6 +208,7 @@ class EngineFirstDiscoveryPipeline:
         arming_predicates: dict[str, Any] | None = None,
         arming_cadence: dict[tuple[int, str], Any] | None = None,
         arming_time_dependent: set[str] | None = None,
+        arming_coverage: dict[tuple[int, str], Any] | None = None,
     ) -> None:
         if not contracts:
             raise ValueError("EngineFirstDiscoveryPipeline requires non-empty real compiled/deployed `contracts`.")
@@ -228,6 +230,7 @@ class EngineFirstDiscoveryPipeline:
         # single-block snapshot is flagged UNDERSAMPLED instead of a false "latent" verdict.
         self.arming_cadence = dict(arming_cadence or {})
         self.arming_time_dependent = set(arming_time_dependent or set())
+        self.arming_coverage = dict(arming_coverage or {})  # same keys as arming_cadence -> AxisCoverage rows
 
     def run(
         self,
@@ -724,6 +727,7 @@ class EngineFirstDiscoveryPipeline:
                 sig_key = f"{art.name}.{fs.signature}"
                 armed_when = self.arming_predicates.get(sig_key)
                 w3_verdict, w3_armed, w3_payable = "ARMING_NOT_EVALUATED", 0, False
+                w3_unsampled = list(AXES)
                 if armed_when is not None and live_slots:
                     cad = self.arming_cadence.get((addr, sig_key))
                     hist = {hex(addr): cad} if cad is not None else None
@@ -737,7 +741,9 @@ class EngineFirstDiscoveryPipeline:
                         setup_steps=[setup_step],
                         arming_history=hist,
                         arming_is_time_dependent=(sig_key in self.arming_time_dependent),
+                        coverage=self.arming_coverage.get((addr, sig_key), ()),
                     )
+                    w3_unsampled = w3.coverage["unsampled_axes"]
                     w3_verdict = w3.verdict if w3.setup_path_unprivileged else "PRIVILEGED_SETUP_ONLY"
                     # A cadence-armed instance is a live, repeatedly-armed threat even when the
                     # single-block snapshot caught the trough, so count it toward armed instances.
@@ -780,6 +786,7 @@ class EngineFirstDiscoveryPipeline:
                             "mdl_rejection_reasons": list(mdl.rejection_reasons),
                             "wall3_verdict": w3_verdict,
                             "wall3_armed_instances": w3_armed,
+                            "wall3_unsampled_axes": w3_unsampled,
                             "wall3_payable_live_eligible": w3_payable,
                         },
                     )

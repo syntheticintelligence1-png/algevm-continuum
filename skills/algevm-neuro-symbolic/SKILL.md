@@ -34,6 +34,7 @@ Open the source after step 4 to understand names and intent. If source and bytec
 
 - **`UNKNOWN` or a timeout is not "safe".** Simplify the question, split it, or widen to another engine primitive.
 - **`UNSAT` covers only the narrow model you gave the solver — NEVER protocol cleanliness.** Declaring a seam or protocol `"clean"`, `"safe"`, `"bug-free"`, or `PROVED_SOUND` is **forbidden** (`V14_CLEANLINESS_CLAIM_FORBIDDEN`). Bounded `UNSAT` (`HYPOTHESIS_UNSAT_IN_MODEL`) is a symptom of a narrow conjecture, missing external dependency, or low depth — treat it as a search blindspot, immediately run `challenge_safe_assumption(!A)`, and pivot wider/deeper (cross-contract holonomy, real external deps, depth `k >= 3` compositions, read-only reentrancy, utilization shocks, Groebner/2-adic/spectral checks).
+- **"Not found" covers only what you sampled.** Every negative receipt lists each axis (time, instance, item, caller, market, ordering, chain) and names the ones nobody varied. While any axis is unsampled the absence is `UNDERSAMPLED`. Pick the unsampled axis most likely to change the answer and test it next. If the condition can vary in a way the list misses, add it with `register_axis`. Pass `coverage=[AxisCoverage(...)]` only for axes you really varied, and give the source of each count in `basis`.
 - **Never fabricate or inflate a weak lead either.** If your search budget genuinely exhausts without a verified break, close with `UNRESOLVED_SEARCH_BOUNDARY` and explicitly state the model bounds, unmodeled external contracts, un-lifted functions, and untested couplings where a bug could still live.
 - **If you are choosing a call to get a receipt, stop** and go back to step 3.
 
@@ -67,6 +68,9 @@ Run `python -m algevm gate --manifold <DIR>`. The V14 check blocks a run when:
 | `V14_CONJECTURE_REWRITTEN` | The statement, targets, prediction or kill condition changed after sealing |
 | `V14_FINDING_WITHOUT_CONJECTURE` | A payable witness is not cited by a conjecture posed before it |
 | `V14_CLEANLINESS_CLAIM_FORBIDDEN` | Any `PROVED_SOUND`, `CLEAN`, `SAFE`, or `fast_kill` receipt claiming no bugs |
+| `V14_UNSCOPED_ABSENCE` | A negative receipt does not state which axes it left unsampled |
 | `V14_LAZY_UNSAT_WITHOUT_PIVOT` | A worker exited with 0 breaches after bounded UNSAT without both `!A` challenge and a wider/deeper pivot conjecture |
+
+`undersampled_absences` in the gate output lists the axes still open. It does not block the run, but report them with your results.
 
 The gate checks order and links. It cannot tell whether your reasoning is good, so passing it is the minimum and not the goal. Never write a conjecture or receipt just to satisfy it.

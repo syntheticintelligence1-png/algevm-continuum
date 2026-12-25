@@ -46,6 +46,16 @@ NEGATIVE_VERDICTS = frozenset({
 })
 
 
+# Payability gates build these names dynamically.
+NEGATIVE_PREFIXES = ("KILLED_", "HELD_")
+
+
+def is_negative(verdict: Any) -> bool:
+    return isinstance(verdict, str) and (
+        verdict.upper() in NEGATIVE_VERDICTS or verdict.upper().startswith(NEGATIVE_PREFIXES)
+    )
+
+
 def register_axis(name: str, question: str) -> None:
     """Add a way the exploit condition can vary. Later negative verdicts must account for it."""
     if not name.strip() or not question.strip():
@@ -106,7 +116,7 @@ def negative_verdicts(payload: Any) -> set[str]:
         node = stack.pop()
         if isinstance(node, dict):
             for key, val in node.items():
-                if key in ("status", "verdict") and isinstance(val, str) and val.upper() in NEGATIVE_VERDICTS:
+                if key in ("status", "verdict", "classification") and is_negative(val):
                     found.add(val.upper())
                 elif isinstance(val, (dict, list)):
                     stack.append(val)

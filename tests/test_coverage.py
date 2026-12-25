@@ -76,6 +76,14 @@ def test_ledger_scopes_negatives_including_nested_and_leaves_positives_alone(tmp
     assert rep.undersampled_absences["time"] == [neg["receipt_id"]]
 
 
+@pytest.mark.parametrize("payload", [
+    {"status": "KILLED_UNREACHABLE"}, {"status": "KILLED_DUST"}, {"passed": False, "classification": "KILLED_SELF_BURN"},
+    {"classification": "HELD_WALL3_ARMING_UNDERSAMPLED"},
+])
+def test_rejected_findings_are_scoped(payload):
+    assert attach(payload)["coverage"]["scope"] == "UNDERSAMPLED"
+
+
 @pytest.mark.parametrize("coverage", [None, {}, {"scope": "ABSENT_IN_SAMPLED_SCOPE", "unsampled_axes": [], "axes": []}])
 def test_gate_blocks_an_absence_that_hides_its_gaps(tmp_path, monkeypatch, coverage):
     monkeypatch.setattr("algevm.receipts.attach", lambda p: p)

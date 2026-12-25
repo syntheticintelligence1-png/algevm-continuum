@@ -233,3 +233,16 @@ def test_stopped_schedule_is_not_payable():
     )
     assert rep.cadence_armed_instances == 0
     assert rep.payable_live_eligible is False
+
+
+def test_log_inferred_window_with_privileged_setup_is_not_payable():
+    onsets = [1_000_000 + i * 75_600 for i in range(12)]
+    cad = reconstruct_arming_cadence("0xclone", onsets, armed_window_s=AUCTION_LENGTH, now_ts=onsets[-1] + 500)
+    assert cad.armed_now is True
+    rep = W3.evaluate_all_instances(
+        finding_id="F-01", instances=[_inst()], is_armed_fn=lambda st: False,
+        setup_steps=[SetupStep("enable(address)", "GOVERNANCE")],
+        arming_history={"0xclone": cad}, arming_is_time_dependent=True,
+    )
+    assert rep.verdict == "PRIVILEGED_SETUP_ONLY"
+    assert rep.payable_live_eligible is False

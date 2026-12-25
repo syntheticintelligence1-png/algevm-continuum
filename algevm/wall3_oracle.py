@@ -262,7 +262,8 @@ class Wall3LiveReachabilityOracle:
             # instead of collapsing to a confident "latent/safe" verdict.
             if cad is not None:
                 tclass = cad.temporal_class
-                armed_now = snapshot_armed or cad.armed_now
+                # A log-inferred window is not observed state, so it still needs an open setup path.
+                armed_now = snapshot_armed or (cad.armed_now and setup_unpriv)
                 periodic = (not armed_now) and tclass == TEMPORAL_PERIODIC
                 undersampled = False
             else:

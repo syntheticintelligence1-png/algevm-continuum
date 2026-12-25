@@ -20,7 +20,6 @@ hand-transcribed Z3 models. It autonomously:
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 import json
 import time
@@ -28,6 +27,7 @@ from typing import Any
 
 import z3
 
+from algevm.bytecode_structure import _ast_contains
 from algevm.compiler import abi_encode, mapping_slot
 from algevm.concrete_evm import ConcreteEVM
 from algevm.reducers import (
@@ -46,57 +46,11 @@ from algevm.types import ContractArtifact, FunctionSummary, MASK160
 DEFAULT_PROBE_EOA = 0x000000000000000000000000A77AC00000000000000000000000000000000001 & MASK160
 
 
-_BLOCK_TIME_SYM = re.compile(r"(^|_)(timestamp|ts|number|blocknumber)$")
-
-
-def _depends_on_block_time(path_summary: Any) -> bool:
-    """Does this path read the block clock, in a guard or in a value it writes?
-
-    Matching the symbol by AST declaration name rather than by a substring of the printed
-    expression: a single-contract lift names it `<Contract>_<hash>_timestamp`, while a
-    multi-contract seam report renames it `sr_<Contract>_<hash>_ts`, so a substring test for
-    `_timestamp` silently matched nothing in exactly the multi-contract case this sweep needs.
-
-    Writes count as well as guards, because an accrual function's tell is that it stores the
-    clock (`rho = block.timestamp`) or a value derived from it, which a guard-only test misses
-    whenever the update is unconditional.
-    """
-    import z3
-
-    seen: set[int] = set()
-
-    def _hit(node: Any) -> bool:
-        stack = [node]
-        while stack:
-            n = stack.pop()
-            try:
-                nid = n.get_id()
-            except Exception:
-                continue
-            if nid in seen:
-                continue
-            seen.add(nid)
-            try:
-                if z3.is_const(n) and n.decl().kind() == z3.Z3_OP_UNINTERPRETED:
-                    if _BLOCK_TIME_SYM.search(n.decl().name().lower()):
-                        return True
-                stack.extend(n.children())
-            except Exception:
-                continue
-        return False
-
-    for g in (getattr(path_summary, "guards", None) or []):
-        if g.expr is not None and _hit(g.expr):
-            return True
-    out = getattr(path_summary, "storage_out", None)
-    if out is not None:
-        for w in (getattr(path_summary, "written_slots", None) or []):
-            try:
-                if _hit(z3.simplify(z3.Select(out, w))):
-                    return True
-            except Exception:
-                continue
-    return False
+def _depends_on_block_time(ps: Any) -> bool:
+    """True if the path guards on the block timestamp or stores a value derived from it."""
+    exprs = [g.expr for g in ps.guards]
+    exprs += [z3.simplify(z3.Select(ps.storage_out, slot)) for slot in ps.written_slots]
+    return any(_ast_contains(e, [ps.timestamp_sym]) for e in exprs)
 
 
 @dataclass

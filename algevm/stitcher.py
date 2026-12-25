@@ -92,6 +92,7 @@ class StitchedStep:
     kv_reads: list[dict[str, Any]] = field(default_factory=list)
     kv_writes: list[dict[str, Any]] = field(default_factory=list)
     required_roles: list[dict[str, Any]] = field(default_factory=list)
+    read_slots: list[z3.BitVecRef] = field(default_factory=list)
 
 
 @dataclass
@@ -766,6 +767,7 @@ class MultiContractStitcher:
                         for kw in ps.kv_writes
                     ],
                     required_roles=list(ps.required_roles),
+                    read_slots=[sub(sl) for sl in ps.read_slots],
                 )
             )
         return steps_out
@@ -1123,6 +1125,8 @@ class MultiContractStitcher:
                             loc_written.append(arr_walk.arg(1))
                             _collect_slot_roots(arr_walk.arg(1), write_base, write_maps)
                             arr_walk = arr_walk.arg(0)
+                        for sl in stp.read_slots:
+                            _collect_slot_roots(sl, read_base, read_maps)
                         ps = PathSummary(
                             path_id=pi,
                             contract=art.name,
@@ -1136,7 +1140,7 @@ class MultiContractStitcher:
                             storage_out=stp.storage_after[addr],
                             tstorage_out=z3.K(BV256, BV0),
                             written_slots=loc_written,
-                            read_slots=[],
+                            read_slots=list(stp.read_slots),
                             return_words=list(stp.return_words),
                             return_size=32 * len(stp.return_words),
                             revert_reason="",

@@ -131,3 +131,29 @@ def test_every_engine_verdict_is_classified():
             found |= {c.value for v in values for c in ast.walk(v) if isinstance(c, ast.Constant)
                       and isinstance(c.value, str) and len(c.value) > 3 and c.value.replace("_", "").isalnum() and c.value.isupper()}
     assert found - cov.NEGATIVE_VERDICTS - NOT_ABSENCE == set()
+
+
+@pytest.mark.parametrize("answers,expected", [
+    (["unknown"] * 2 + ["sat"], "sat"), (["unsat"], "unsat"), (["unknown"] * 7, "unknown"),
+])
+def test_solver_timeout_is_retried_and_never_becomes_no_leak(monkeypatch, answers, expected):
+    import z3
+    from algevm import reducers
+    left = iter(answers)
+    real = z3.Solver.check
+    def check(self):
+        ans = getattr(z3, next(left))
+        return real(self) if ans == z3.sat else ans
+    monkeypatch.setattr(z3.Solver, "check", check)
+    assert reducers._check_with_seeds([z3.Int("x") > 0], 100)[0] == getattr(z3, expected)
+
+
+def test_undecided_roundtrip_is_counted(monkeypatch):
+    from types import SimpleNamespace
+    import z3
+    from algevm import reducers
+    monkeypatch.setattr(reducers, "_check_with_seeds", lambda conds, t: (z3.unknown, None))
+    stitcher = SimpleNamespace(compose_sequence=lambda txs: [SimpleNamespace(all_guards=[])])
+    out = reducers.RoundingAmplificationReducer.probe_roundtrip_leak(
+        stitcher, entry_tx={}, exit_tx={}, net_gain_bv=lambda tr: (z3.BitVec("a", 256), z3.BitVec("b", 256)))
+    assert out == {"sat": False, "traces_checked": 1, "undecided": 1}

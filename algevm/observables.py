@@ -59,6 +59,9 @@ _NUMERIC_ABI_TYPES = ("uint", "int")
 
 def _is_numeric_type(t: str) -> bool:
     t = t.strip().lower()
+    # Reject arrays/tuples (e.g. uint256[], (uint256,uint256)); only scalar ints are observables.
+    if "[" in t or "(" in t:
+        return False
     return t.startswith(_NUMERIC_ABI_TYPES)
 
 
@@ -227,8 +230,9 @@ class ObservableRegistry:
                     continue
                 if len(e.inputs) != 0:
                     continue
-                numeric_outs = [o for o in e.outputs if _is_numeric_type(o)]
-                if len(numeric_outs) != 1:
+                # Exactly one output total, and it must be a scalar numeric type. A getter
+                # returning (uint256, address) or uint256[] is NOT a scalar observable.
+                if len(e.outputs) != 1 or not _is_numeric_type(e.outputs[0]):
                     continue
                 qualified = f"{cname}.{e.selector}"
                 hit = _classify_selector(e.selector)
@@ -269,14 +273,25 @@ class ObservableRegistry:
         """Append derived conservation observables whenever assets & liabilities coexist."""
         out: List[EconomicObservable] = []
         if "total_assets" in self._obs and ("total_debt" in self._obs or "total_supply" in self._obs) and "protocol_solvency" not in self._obs:
-            liab_key = "total_debt" if "total_debt" in self._obs else "total_supply"
+            liab_keys = tuple(k for k in ("total_debt", "total_supply") if k in self._obs)
+            src = self._obs["total_assets"].source_selectors
+            for lk in liab_keys:
+                src = src + self._obs[lk].source_selectors
+
+            def _solvency(st: Dict[str, Any]) -> Any:
+                # Prefer realized debt over share supply as the liability, resolved at
+                # evaluation time so a debt getter discovered in a LATER pass is not
+                # shadowed by a stale supply-based closure.
+                liab = st["total_debt"] if st.get("total_debt") is not None else st.get("total_supply", 0)
+                return st.get("total_assets", 0) - liab
+
             out.append(self.register(EconomicObservable(
                 name="protocol_solvency",
                 kind="SOLVENCY",
                 unit="TOKEN",
-                description=f"Derived conservation observable: total_assets - {liab_key}",
-                source_selectors=self._obs["total_assets"].source_selectors + self._obs[liab_key].source_selectors,
-                evaluator=lambda st, lk=liab_key: st.get("total_assets", 0) - st.get(lk, 0),
+                description="Derived conservation observable: total_assets - (total_debt or total_supply)",
+                source_selectors=src,
+                evaluator=_solvency,
             )))
         if "total_assets" in self._obs and "total_supply" in self._obs and "implied_nav_per_share" not in self._obs:
             out.append(self.register(EconomicObservable(

@@ -205,7 +205,7 @@ class EngineFirstDiscoveryPipeline:
         mdl_gate: Any = None,
         live_tvl_usd: dict[int, float] | None = None,
         arming_predicates: dict[str, Any] | None = None,
-        arming_cadence: dict[str, Any] | None = None,
+        arming_cadence: dict[tuple[int, str], Any] | None = None,
         arming_time_dependent: set[str] | None = None,
     ) -> None:
         if not contracts:
@@ -223,7 +223,8 @@ class EngineFirstDiscoveryPipeline:
         self.live_tvl_usd = dict(live_tvl_usd or {})
         self.arming_predicates = dict(arming_predicates or {})
         # Temporal arming: a cadence reconstructed read-only from historical arming onsets
-        # (keyed by "<Contract>.<sig>"), plus the set of sigs whose arming depends on time so a
+        # (keyed by (address, "<Contract>.<sig>"), since deployments sharing a name have separate
+        # histories), plus the set of sigs whose arming depends on time so a
         # single-block snapshot is flagged UNDERSAMPLED instead of a false "latent" verdict.
         self.arming_cadence = dict(arming_cadence or {})
         self.arming_time_dependent = set(arming_time_dependent or set())
@@ -724,7 +725,7 @@ class EngineFirstDiscoveryPipeline:
                 armed_when = self.arming_predicates.get(sig_key)
                 w3_verdict, w3_armed, w3_payable = "ARMING_NOT_EVALUATED", 0, False
                 if armed_when is not None and live_slots:
-                    cad = self.arming_cadence.get(sig_key)
+                    cad = self.arming_cadence.get((addr, sig_key))
                     hist = {hex(addr): cad} if cad is not None else None
                     w3 = Wall3LiveReachabilityOracle.evaluate_all_instances(
                         finding_id=sig_key,

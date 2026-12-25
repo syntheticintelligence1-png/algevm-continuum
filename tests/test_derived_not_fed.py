@@ -666,3 +666,26 @@ def test_same_named_deployments_each_get_structural_anomalies():
         {0xBEEF: arts["Vault"], 0xCAFE: arts["Vault"], 0xFEE: arts["Fee"]}, protocol="gates",
     ).run(run_diff_calculus=False, run_compiled_detectors=False)
     assert {a.address for a in rep.anomalies if a.functions == ["settleCaught()"] and a.kind.startswith("STRUCT")} == {hex(0xBEEF), hex(0xCAFE)}
+
+
+@_needs_solc
+def test_arming_history_applies_only_to_its_own_deployment():
+    from algevm.discovery_engine import EngineFirstDiscoveryPipeline
+    from algevm.wall3_oracle import reconstruct_arming_cadence
+    arts = compile_solidity({"V.sol": _GATES_SRC})
+    sig = "Vault.settleCaught()"
+    onsets = [1_000_000 + i * 75_600 for i in range(6)]
+    cad = reconstruct_arming_cadence(hex(0xBEEF), onsets, armed_window_s=3_600, now_ts=onsets[-1] + 7_200)
+    rep = EngineFirstDiscoveryPipeline(
+        {0xBEEF: arts["Vault"], 0xCAFE: arts["Vault"], 0xFEE: arts["Fee"]}, protocol="gates",
+        live_storage={a: {3: 100, 4: 0xFEE} for a in (0xBEEF, 0xCAFE)},
+        live_tvl_usd={0xBEEF: 5e6, 0xCAFE: 5e6},
+        arming_predicates={sig: lambda slots: False},
+        arming_cadence={(0xBEEF, sig): cad}, arming_time_dependent={sig},
+    ).run(run_diff_calculus=False, run_compiled_detectors=False)
+    got = {a.address: (a.details["wall3_verdict"], a.details["wall3_payable_live_eligible"])
+           for a in rep.anomalies if a.functions == ["settleCaught()"] and a.kind.startswith("STRUCT")}
+    assert got == {
+        hex(0xBEEF): ("PERIODICALLY_ARMED_CADENCE", True),
+        hex(0xCAFE): ("ARMING_UNDERSAMPLED", False),
+    }

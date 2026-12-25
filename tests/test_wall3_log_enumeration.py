@@ -73,3 +73,17 @@ def test_huge_range_is_not_materialised_before_max_logs_applies():
     # Building this many ranges up front would exhaust memory.
     with pytest.raises(RuntimeError, match="max_logs"):
         enumerate_with(lambda q: [PAIR_LOG], to_block=hex(10**12), max_block_span=1, max_logs=2)
+
+
+@pytest.mark.parametrize("tag", ["finalized", "safe", "earliest"])
+def test_block_tags_work_with_chunking(tag):
+    seen = []
+
+    def rpc(url, method, params, timeout_s):
+        seen.append((method, params))
+        return {"number": "0xc"} if method == "eth_getBlockByNumber" else []
+
+    with mock.patch("algevm.wall3_oracle._rpc", rpc):
+        enumerate_live_instances_via_logs("http://x", "0xF", "0xT", to_block=tag, max_block_span=10)
+    assert seen[0] == ("eth_getBlockByNumber", [tag, False])
+    assert [(p[0]["fromBlock"], p[0]["toBlock"]) for _, p in seen[1:]] == [("0x0", "0x9"), ("0xa", "0xc")]

@@ -949,6 +949,20 @@ def _rpc(rpc_url: str, method: str, params: List[Any], timeout_s: float) -> Any:
     return out.get("result")
 
 
+def _block_number(rpc_url: str, block: Any, timeout_s: float) -> int:
+    """Resolve an int, a hex string, or a tag such as "latest" or "finalized" to a block number."""
+    if isinstance(block, int):
+        return block
+    if block.startswith("0x"):
+        return int(block, 16)
+    if block == "latest":
+        return int(_rpc(rpc_url, "eth_blockNumber", [], timeout_s), 16)
+    header = _rpc(rpc_url, "eth_getBlockByNumber", [block, False], timeout_s)
+    if not header:
+        raise RuntimeError(f"RPC returned no block for {block!r}")
+    return int(header["number"], 16)
+
+
 def enumerate_live_instances_via_logs(
     rpc_url: str,
     factory_address: str,
@@ -980,10 +994,11 @@ def enumerate_live_instances_via_logs(
     else:
         if max_block_span < 1:
             raise ValueError("max_block_span must be at least 1")
-        end = int(_rpc(rpc_url, "eth_blockNumber", [], timeout_s) if to_block == "latest" else to_block, 16)
+        start = _block_number(rpc_url, from_block, timeout_s)
+        end = _block_number(rpc_url, to_block, timeout_s)
         ranges = (
             (hex(lo), hex(min(lo + max_block_span - 1, end)))
-            for lo in range(from_block, end + 1, max_block_span)
+            for lo in range(start, end + 1, max_block_span)
         )
     logs: List[Dict[str, Any]] = []
     for lo, hi in ranges:

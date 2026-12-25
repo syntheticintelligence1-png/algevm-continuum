@@ -290,3 +290,20 @@ def test_solvency_prefers_debt_even_when_discovered_after_supply():
     assert solv.evaluate({"total_assets": 100, "total_debt": 40, "total_supply": 999}) == 60
     # state without debt -> falls back to supply
     assert solv.evaluate({"total_assets": 100, "total_supply": 30}) == 70
+
+
+def test_composite_solvency_does_not_fake_debt_supply_equivalence():
+    """protocol_solvency pulls selectors from both debt and supply, but those are distinct
+    quantities and must NOT be reported as a redundant-computation pair."""
+    reg = ObservableRegistry()
+    reg.discover_from_abi({"V": [
+        AbiEntry("totalAssets", (), ("uint256",), "view"),
+        AbiEntry("totalSupply", (), ("uint256",), "view"),
+        AbiEntry("totalBorrows", (), ("uint256",), "view"),
+    ]})
+    assert reg._obs["protocol_solvency"].is_composite is True
+    pairs = reg.find_redundant_observable_pairs()
+    joined = " ".join(f"{a}|{b}|{c}" for a, b, c in pairs)
+    # no pair should claim the debt getter and the supply getter are the same quantity
+    assert "totalBorrows" not in joined or "totalSupply" not in joined
+    assert all("protocol_solvency" != name for name, _, _ in pairs)

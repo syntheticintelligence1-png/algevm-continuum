@@ -25,6 +25,10 @@ class EconomicObservable:
     description: str
     source_selectors: Tuple[str, ...] = ()
     source_slots: Tuple[str, ...] = ()
+    # True for DERIVED/composite observables whose source_selectors come from >1 distinct
+    # underlying quantity (e.g. protocol_solvency = assets - liability). The redundancy
+    # finder must NOT cross-pair such selectors as aliases of one quantity.
+    is_composite: bool = False
     evaluator: Optional[Callable[[Dict[str, Any]], Any]] = field(default=None, compare=False, hash=False)
 
     def evaluate(self, state: Dict[str, Any]) -> Any:
@@ -289,6 +293,7 @@ class ObservableRegistry:
                 name="protocol_solvency",
                 kind="SOLVENCY",
                 unit="TOKEN",
+                is_composite=True,
                 description="Derived conservation observable: total_assets - (total_debt or total_supply)",
                 source_selectors=src,
                 evaluator=_solvency,
@@ -298,6 +303,7 @@ class ObservableRegistry:
                 name="implied_nav_per_share",
                 kind="PRICE",
                 unit="WAD",
+                is_composite=True,
                 description="Derived exact rational NAV per share: total_assets / total_supply",
                 source_selectors=self._obs["total_assets"].source_selectors + self._obs["total_supply"].source_selectors,
                 evaluator=lambda st: Fraction(st["total_assets"], st["total_supply"]) if st.get("total_supply", 0) > 0 else Fraction(0),
@@ -349,8 +355,12 @@ class ObservableRegistry:
         quantity via >=2 independent code paths (feeds #21 Redundant-Computation Equivalence).
         """
         pairs: List[Tuple[str, str, str]] = []
-        # 1. Multiple selectors inside the same observable
+        # 1. Multiple selectors inside the same observable are aliases of ONE quantity.
+        #    Composite observables combine selectors from distinct quantities (e.g. debt
+        #    and share supply under protocol_solvency), so they must not be cross-paired.
         for name, obs in self._obs.items():
+            if obs.is_composite:
+                continue
             sels = list(obs.source_selectors)
             for i in range(len(sels)):
                 for j in range(i + 1, len(sels)):

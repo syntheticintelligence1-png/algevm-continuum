@@ -522,6 +522,22 @@ class StoichiometricKernelEngine:
         coords: list[StateCoordinate] = []
         seen: set[str] = set()
 
+        # Slots the DECLARED storage layout says hold exactly one full-width variable. The
+        # bitfield inference works from observed AND-masks, so comparing a plain uint256
+        # against a small constant (e.g. `vaultCash >= 100` -> mask 0x7f) looks identical to
+        # a 7-bit packed field. Treating such a slot as packed makes the state coordinate a
+        # narrow window, and a conservation law that holds on the full slot (`a - b` when both
+        # decrease by 100) is then false inside that window, so a true law is reported broken.
+        # The layout is authoritative, so it overrides the heuristic.
+        unpacked_full_slots: set[tuple[str, int]] = set()
+        for _a, _art in (contracts or {}).items():
+            fields_by_slot: dict[int, list[Any]] = {}
+            for sf in getattr(_art, "storage_fields", []) or []:
+                fields_by_slot.setdefault(sf.slot, []).append(sf)
+            for sl, flds in fields_by_slot.items():
+                if len(flds) == 1 and int(getattr(flds[0], "byte_size", 0)) == 32:
+                    unpacked_full_slots.add((_art.name, sl))
+
         # Collect packed bitfields per contract slot
         packed_by_contract_slot: dict[tuple[str, int], list[dict[str, Any]]] = {}
         for fkey, fs in seam_report.functions.items():
@@ -530,6 +546,8 @@ class StoichiometricKernelEngine:
             for pf in fs.packed_bitfields:
                 sl = int(pf["slot_int"])
                 if sl in ignored:
+                    continue
+                if (fs.contract, sl) in unpacked_full_slots:
                     continue
                 key = (fs.contract, sl)
                 lst = packed_by_contract_slot.setdefault(key, [])

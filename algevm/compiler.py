@@ -285,19 +285,39 @@ def compile_solidity(
         "settings": settings,
     }
     raw_in = json.dumps(payload, sort_keys=True).encode("utf-8")
-    ckey = hashlib.sha256(raw_in).hexdigest()[:24]
+    # Different compilers emit different bytecode (and solar emits no irOptimizedAst), so the
+    # cache is keyed on which binary compiled it, not just on the input JSON.
+    legacy_ckey = hashlib.sha256(raw_in).hexdigest()[:24]  # pre-fingerprint content-only key
+    legacy_cfile = _cache_dir() / f"solc_{legacy_ckey}.json"
+    try:
+        cmd: list[str] | None = (find_solc_ir_compiler() if include_yul_ir else None) or find_compiler()
+        st = os.stat(cmd[0])
+        compiler_id = f"{cmd[0]}:{st.st_size}:{st.st_mtime_ns}"
+        ckey = hashlib.sha256(raw_in + b"\0" + compiler_id.encode("utf-8")).hexdigest()[:24]
+    except (FileNotFoundError, OSError):
+        # No compiler available (e.g. compiler-free WSL reading artifacts precompiled on the
+        # host): there is nothing to recompile with, so fall back to any content-only cache
+        # entry regardless of which compiler wrote it.
+        cmd, ckey = None, legacy_ckey
     cfile = _cache_dir() / f"solc_{ckey}.json"
 
     if use_cache and cfile.is_file():
         out = json.loads(cfile.read_text(encoding="utf-8"))
+    elif use_cache and cmd is None and legacy_cfile.is_file():
+        out = json.loads(legacy_cfile.read_text(encoding="utf-8"))
     else:
-        cmd = (find_solc_ir_compiler() if include_yul_ir else None) or find_compiler()
+        if cmd is None:
+            cmd = (find_solc_ir_compiler() if include_yul_ir else None) or find_compiler()
         proc = subprocess.run(cmd, input=raw_in, capture_output=True, check=False, timeout=30)
         if proc.returncode != 0:
             raise RuntimeError(f"Compiler failed (rc={proc.returncode}): {proc.stderr.decode(errors='replace')}")
         out = json.loads(proc.stdout.decode("utf-8"))
         if use_cache:
             cfile.write_text(json.dumps(out), encoding="utf-8")
+            # Also drop a content-only copy so a later compiler-free read (WSL host share)
+            # can still find these artifacts without the compiler fingerprint.
+            if not include_yul_ir and not legacy_cfile.is_file():
+                legacy_cfile.write_text(json.dumps(out), encoding="utf-8")
     errors = [e for e in out.get("errors", []) if e.get("severity") == "error"]
     if errors:
         msgs = "\n".join(e.get("formattedMessage") or e.get("message", "") for e in errors)

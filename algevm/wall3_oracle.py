@@ -857,3 +857,120 @@ class GovernanceParamArmingMap:
             deliverable_status=status,
             diagnostics=f"[{status}] live_armed={live_ok} joint_witness={joint_witness}",
         )
+
+
+# ============================================================================
+# Derived instance enumeration + setup-privilege classification (honest grounding)
+# ============================================================================
+
+@dataclass(frozen=True)
+class GuardEvidence:
+    """Bytecode/trace-derived access-control structure of ONE setup function.
+
+    Produced by the lifter (which require()s on msg.sender are on the path, and which
+    role the compared address holds per the proxy's admin/owner/manager slots), so the
+    setup-path privilege is DERIVED, not hand-labeled on a SetupStep.
+    """
+    function_sig: str
+    contract: str = ""
+    has_sender_eq_owner_require: bool = False
+    has_sender_eq_manager_require: bool = False
+    has_sender_eq_governance_require: bool = False
+    has_role_modifier: bool = False
+    has_sender_eq_counterparty_require: bool = False   # e.g. require(msg.sender == borrower)
+    only_block_timestamp_or_number_drift: bool = False  # pure accrual, zero privileged tx
+    any_eoa_callable: bool = False
+
+
+def classify_caller_role_from_guards(ev: GuardEvidence) -> SetupStep:
+    """Derive the SetupStep caller_role from guard structure instead of trusting a label.
+
+    This directly fixes the ARB-01 mislabel: a step that requires `msg.sender == borrower`
+    (a counterparty) or `== manager` is NOT autonomous permissionless drift, so it must
+    block `payable_live_eligible`.
+    """
+    if ev.only_block_timestamp_or_number_drift and not (
+        ev.has_sender_eq_owner_require
+        or ev.has_sender_eq_manager_require
+        or ev.has_sender_eq_governance_require
+        or ev.has_role_modifier
+        or ev.has_sender_eq_counterparty_require
+    ):
+        return SetupStep(ev.function_sig, "UNPRIVILEGED_EOA", contract=ev.contract,
+                         is_autonomous_drift=True, description="pure block.timestamp/number accrual")
+    if ev.has_sender_eq_owner_require:
+        role = "OWNER"
+    elif ev.has_sender_eq_governance_require:
+        role = "GOVERNANCE"
+    elif ev.has_sender_eq_manager_require or ev.has_role_modifier:
+        role = "MANAGER"
+    elif ev.has_sender_eq_counterparty_require:
+        role = "COUNTERPARTY"
+    elif ev.any_eoa_callable:
+        role = "UNPRIVILEGED_EOA"
+    else:
+        # No positive evidence of an open entrypoint -> treat as restricted, not autonomous.
+        role = "KEEPER_RESTRICTED"
+    return SetupStep(ev.function_sig, role, contract=ev.contract, is_autonomous_drift=False,
+                     description=f"derived from guard structure of {ev.function_sig}")
+
+
+def enumerate_live_instances_via_logs(
+    rpc_url: str,
+    factory_address: str,
+    deployment_event_topic0: str,
+    *,
+    from_block: int = 0,
+    to_block: str = "latest",
+    instance_address_from_log: Optional[Callable[[Dict[str, Any]], str]] = None,
+    hydrate_state: Optional[Callable[[str], Dict[str, Any]]] = None,
+    tvl_from_state: Optional[Callable[[Dict[str, Any]], float]] = None,
+    protocol: str = "",
+    max_logs: int = 100000,
+    timeout_s: float = 20.0,
+) -> List[DeployedInstanceState]:
+    """Enumerate EVERY deployed instance by reading the factory's deployment logs read-only
+    (`eth_getLogs`), rather than extrapolating from one hydrated instance (the ARB-01 miss).
+
+    `instance_address_from_log` extracts the new instance address from a log (default: last
+    32 bytes of the first indexed topic / data). `hydrate_state` pulls each instance's live
+    getters read-only. Strictly Wall-1: zero writes, zero tx broadcast.
+    """
+    def _default_addr(log: Dict[str, Any]) -> str:
+        topics = log.get("topics", [])
+        if len(topics) >= 2:
+            return "0x" + topics[1][-40:]
+        data = log.get("data", "0x")
+        return "0x" + data[-40:]
+
+    extract = instance_address_from_log or _default_addr
+    payload = json.dumps({
+        "jsonrpc": "2.0", "id": 1, "method": "eth_getLogs",
+        "params": [{
+            "address": factory_address,
+            "topics": [deployment_event_topic0],
+            "fromBlock": hex(from_block) if isinstance(from_block, int) else from_block,
+            "toBlock": to_block,
+        }],
+    }).encode("utf-8")
+    req = urllib.request.Request(rpc_url, data=payload, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+        out = json.loads(resp.read().decode("utf-8"))
+    if "error" in out:
+        raise RuntimeError(f"eth_getLogs error: {out['error']}")
+    logs = out.get("result", [])[:max_logs]
+
+    instances: List[DeployedInstanceState] = []
+    seen: set = set()
+    for i, log in enumerate(logs):
+        addr = extract(log).lower()
+        if addr in seen:
+            continue
+        seen.add(addr)
+        state = hydrate_state(addr) if hydrate_state else {}
+        tvl = float(tvl_from_state(state)) if tvl_from_state else 0.0
+        instances.append(DeployedInstanceState(
+            instance_id=f"{protocol or 'inst'}-{i}", address=addr, protocol=protocol,
+            tvl_usd=tvl, state=state, metadata={"deploy_log_index": i},
+        ))
+    return instances

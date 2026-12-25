@@ -267,6 +267,17 @@ def __getattr__(name: str):
         "ObservableEvalResult",
         "ObservableRegistry",
         "STANDARD_VIEW_PROBES",
+        "AbiEntry",
+        "abi_entries_from_artifact",
+    }
+    _bcs = {
+        "disassemble",
+        "analyze_function_region",
+        "derive_structural_evidence",
+        "derive_guard_evidence",
+        "derive_structural_evidence_from_summary",
+        "derive_guard_evidence_from_caller_class",
+        "refine_evidence_with_trace",
     }
     _bb = {
         "BlackboardLemma",
@@ -285,6 +296,9 @@ def __getattr__(name: str):
         "IRREDUCIBLE_MATH_COMPONENTS",
         "MDLNoveltyVerdict",
         "MDLNoveltyGate",
+        "StructuralEvidence",
+        "StructuralTagDeriver",
+        "evaluate_finding_from_structure",
     }
     _w3 = {
         "DeployedInstanceState",
@@ -292,6 +306,9 @@ def __getattr__(name: str):
         "InstanceArmingStatus",
         "Wall3ReachabilityReport",
         "Wall3LiveReachabilityOracle",
+        "GuardEvidence",
+        "classify_caller_role_from_guards",
+        "enumerate_live_instances_via_logs",
         "LiquidityPool",
         "LiquidityProfitReport",
         "LiveLiquidityOracle",
@@ -458,6 +475,9 @@ def __getattr__(name: str):
     if name in _obs:
         from algevm import observables
         return getattr(observables, name)
+    if name in _bcs:
+        from algevm import bytecode_structure
+        return getattr(bytecode_structure, name)
     if name in _bb:
         from algevm import blackboard
         return getattr(blackboard, name)

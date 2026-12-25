@@ -1,6 +1,6 @@
 """algevm — Bytecode-to-Z3 Neuro-Algebraic Formal Verification & Engine-First Discovery Engine."""
 
-__version__ = "3.3.0"
+__version__ = "4.0.0"
 
 from algevm.types import (
     ConcreteTx,
@@ -122,6 +122,7 @@ def __getattr__(name: str):
         "extract_concrete_txs_from_model",
         "replay_and_differential_check",
         "evaluate_payability_gates",
+        "evaluate_v14_grounded_payability",
     }
     _aud = {"AuditFinding", "AuditBundle", "SeamAuditor"}
     _cegar = {"inspect_transition_algebra", "CEGARDivergence", "CEGARResult", "verify_reduction", "NeuroSymbolicSession"}
@@ -194,6 +195,7 @@ def __getattr__(name: str):
     _shock = {
         "ShockFinding",
         "SinkScanReport",
+        "strip_solidity_cbor_metadata",
         "scan_high_impact_sinks",
         "AdversarialShockEngine",
     }
@@ -258,6 +260,106 @@ def __getattr__(name: str):
         "ObservableSpec",
         "ReachabilityTunneler",
         "TunnelResult",
+    }
+    # Continuum V14 / algevm v4.0 Moat Architecture Exports (28 Upgrades + #29-#32)
+    _obs = {
+        "EconomicObservable",
+        "ObservableEvalResult",
+        "ObservableRegistry",
+        "STANDARD_VIEW_PROBES",
+    }
+    _bb = {
+        "BlackboardLemma",
+        "EmergentCollision",
+        "SharedLemmaBlackboard",
+    }
+    _cal = {
+        "CalibrationEntry",
+        "BucketCalibration",
+        "CalibrationLedger",
+        "DEFAULT_CALIBRATION_PATH",
+    }
+    _mdl = {
+        "GrammarPrimitive",
+        "AUDITOR_MECHANISM_GRAMMAR",
+        "IRREDUCIBLE_MATH_COMPONENTS",
+        "MDLNoveltyVerdict",
+        "MDLNoveltyGate",
+    }
+    _w3 = {
+        "DeployedInstanceState",
+        "SetupStep",
+        "InstanceArmingStatus",
+        "Wall3ReachabilityReport",
+        "Wall3LiveReachabilityOracle",
+        "LiquidityPool",
+        "LiquidityProfitReport",
+        "LiveLiquidityOracle",
+        "FlashLoanProvider",
+        "FlashLoanClosureReport",
+        "FlashLoanClosureOracle",
+        "JointOptimizationResult",
+        "JointAttackOptimizer",
+        "MeasureWeightedLeakReport",
+        "MeasureWeightedLeakEstimator",
+        "GovernanceParamAxis",
+        "ParamArmingBoundary",
+        "GovernanceArmingMapReport",
+        "GovernanceParamArmingMap",
+    }
+    _hol = {
+        "SymbolicMorphism",
+        "ProtocolManifold",
+        "CurvatureWitness",
+        "HolonomyLoopWitness",
+        "ValueHolonomyEngine",
+        "CompositeManifoldBuilder",
+        "EquivalenceProofReport",
+        "RedundantComputationProver",
+        "NoRecoveryReport",
+        "NoRecoveryPathProver",
+        "CrossUserOrderReport",
+        "CrossUserCommutativityProver",
+    }
+    _cmp = {
+        "CandidatePatch",
+        "PatchTestOutcome",
+        "PatchSurvivalReport",
+        "PatchSurvivalAnalyzer",
+        "InvariantRedTeamVerdict",
+        "InvariantRedTeamer",
+        "MonitorSnapshotAlert",
+        "StandingInvariantMonitor",
+        "SeamArmStats",
+        "UCB1SeamPolicy",
+        "LadderLevelResult",
+        "AbstractionLadderReport",
+        "AbstractionLadder",
+    }
+    _arith = {
+        "GroebnerConservationReport",
+        "GroebnerConservationProver",
+        "PAdicRoundingReport",
+        "PAdicRoundingAnalyzer",
+        "AnalyticOptimumReport",
+        "AnalyticPnLOptimizer",
+        "GasFrameCSPReport",
+        "GasFrameCSPSolver",
+        "SpectralInstabilityReport",
+        "SpectralInstabilityAnalyzer",
+    }
+    _st = {
+        "erc7201_slot",
+        "StorageRegion",
+        "StorageCollisionFinding",
+        "StorageAliasCollisionHunter",
+        "TAINT_CLEAN",
+        "TAINT_CONSERVATION_GATED",
+        "TAINT_ATTACKER_INPUT",
+        "TAINT_UNCONSERVED_VALUE",
+        "ValueFlowEdge",
+        "TaintLeakPath",
+        "ValueTaintLattice",
     }
 
     if name in _sym:
@@ -353,4 +455,31 @@ def __getattr__(name: str):
     if name in _pfield:
         from algevm import pfield
         return getattr(pfield, name)
+    if name in _obs:
+        from algevm import observables
+        return getattr(observables, name)
+    if name in _bb:
+        from algevm import blackboard
+        return getattr(blackboard, name)
+    if name in _cal:
+        from algevm import calibration_ledger
+        return getattr(calibration_ledger, name)
+    if name in _mdl:
+        from algevm import mdl_novelty
+        return getattr(mdl_novelty, name)
+    if name in _w3:
+        from algevm import wall3_oracle
+        return getattr(wall3_oracle, name)
+    if name in _hol:
+        from algevm import holonomy_engine
+        return getattr(holonomy_engine, name)
+    if name in _cmp:
+        from algevm import compounding
+        return getattr(compounding, name)
+    if name in _arith:
+        from algevm import deep_arithmetic
+        return getattr(deep_arithmetic, name)
+    if name in _st:
+        from algevm import storage_taint
+        return getattr(storage_taint, name)
     raise AttributeError(f"module 'algevm' has no attribute {name!r}")

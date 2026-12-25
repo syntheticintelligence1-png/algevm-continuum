@@ -354,3 +354,110 @@ def evaluate_payability_gates(
             "governance_manipulated": gov_crit,
         },
     )
+
+
+def evaluate_v14_grounded_payability(
+    base_verdict: PayabilityVerdict,
+    *,
+    wall3_report: Any | None = None,
+    liquidity_report: Any | None = None,
+    mdl_verdict: Any | None = None,
+    require_mdl_unique: bool = False,
+) -> PayabilityVerdict:
+    """Continuum V14 Grounding & Novelty Enforcement Layer (Spec Invariants #1 and #2).
+
+    Wraps a standard 5-gate `PayabilityVerdict` and enforces:
+      - **G6_wall3_live_and_unpriv_setup (Invariant #2):** Demotes any finding where
+        `wall3_report.payable_live_eligible` is False (0 live instances armed OR state-setup
+        requires privileged/counterparty calls — kills ARB-01-class false positives!).
+      - **G7_live_liquidity_materiality (#23):** Demotes any finding whose realized net USD
+        profit after live DEX slippage + flash-loan fee + gas is non-material.
+      - **G8_mdl_novelty_calibrated (Invariant #1):** Records `MDLNoveltyGate` verdict and,
+        when `require_mdl_unique=True`, blocks crowd-compressible findings (like ENZ-SEAM1)
+        from passing the Moat-Unique submission bar.
+    """
+    gates = dict(base_verdict.gates)
+    details = dict(base_verdict.details)
+
+    g6 = True if wall3_report is None else bool(getattr(wall3_report, "payable_live_eligible", False))
+    g7 = True if liquidity_report is None else bool(getattr(liquidity_report, "is_material", False))
+    g8 = True if (mdl_verdict is None or not require_mdl_unique) else bool(getattr(mdl_verdict, "is_moat_unique", False))
+
+    gates["G6_wall3_live_and_unpriv_setup"] = g6
+    gates["G7_live_liquidity_materiality"] = g7
+    gates["G8_mdl_novelty_calibrated"] = g8
+
+    if wall3_report is not None:
+        details["wall3"] = wall3_report.to_dict() if hasattr(wall3_report, "to_dict") else str(wall3_report)
+    if liquidity_report is not None:
+        details["live_liquidity_net_usd"] = float(getattr(liquidity_report, "net_profit_usd", 0.0))
+    if mdl_verdict is not None:
+        details["mdl_tier"] = getattr(mdl_verdict, "tier", "")
+        details["mdl_bits"] = float(getattr(mdl_verdict, "total_mdl_bits", 0.0))
+        details["mdl_sentence"] = getattr(mdl_verdict, "compressed_sentence", "")
+        details["calibrated_p_unique"] = float(getattr(mdl_verdict, "calibrated_p_unique", 0.0))
+
+    if not base_verdict.passed:
+        return PayabilityVerdict(
+            passed=False,
+            classification=base_verdict.classification,
+            gates=gates,
+            attacker_net_delta=base_verdict.attacker_net_delta,
+            victim_net_delta=base_verdict.victim_net_delta,
+            gas_used_total=base_verdict.gas_used_total,
+            symbolic_concrete_exact=base_verdict.symbolic_concrete_exact,
+            details=details,
+            kill_reason=base_verdict.kill_reason,
+        )
+
+    if not g6:
+        w3_verdict = getattr(wall3_report, "verdict", "WALL3_BLOCKED")
+        return PayabilityVerdict(
+            passed=False,
+            classification=f"KILLED_WALL3_{w3_verdict}",
+            gates=gates,
+            attacker_net_delta=base_verdict.attacker_net_delta,
+            victim_net_delta=base_verdict.victim_net_delta,
+            gas_used_total=base_verdict.gas_used_total,
+            symbolic_concrete_exact=base_verdict.symbolic_concrete_exact,
+            details=details,
+            kill_reason=f"Wall-3 Live Reachability Oracle demoted finding ({w3_verdict}): {getattr(wall3_report, 'diagnostics', '')}",
+        )
+
+    if not g7:
+        return PayabilityVerdict(
+            passed=False,
+            classification="KILLED_LIVE_SLIPPAGE_IMMATERIAL",
+            gates=gates,
+            attacker_net_delta=base_verdict.attacker_net_delta,
+            victim_net_delta=base_verdict.victim_net_delta,
+            gas_used_total=base_verdict.gas_used_total,
+            symbolic_concrete_exact=base_verdict.symbolic_concrete_exact,
+            details=details,
+            kill_reason=f"Realized net USD after live DEX slippage/flash/gas is immaterial: {getattr(liquidity_report, 'diagnostics', '')}",
+        )
+
+    if not g8:
+        return PayabilityVerdict(
+            passed=False,
+            classification="DEMOTED_CROWD_COMPRESSIBLE_DUP_RISK",
+            gates=gates,
+            attacker_net_delta=base_verdict.attacker_net_delta,
+            victim_net_delta=base_verdict.victim_net_delta,
+            gas_used_total=base_verdict.gas_used_total,
+            symbolic_concrete_exact=base_verdict.symbolic_concrete_exact,
+            details=details,
+            kill_reason=f"MDL Novelty Gate flagged crowd-compressible dup risk: {getattr(mdl_verdict, 'diagnostics', '')}",
+        )
+
+    return PayabilityVerdict(
+        passed=True,
+        classification=base_verdict.classification,
+        gates=gates,
+        attacker_net_delta=base_verdict.attacker_net_delta,
+        victim_net_delta=base_verdict.victim_net_delta,
+        gas_used_total=base_verdict.gas_used_total,
+        symbolic_concrete_exact=base_verdict.symbolic_concrete_exact,
+        details=details,
+        kill_reason="",
+    )

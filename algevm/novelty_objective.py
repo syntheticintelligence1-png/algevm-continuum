@@ -465,3 +465,34 @@ class NoveltyIrreducibilityEngine:
             attractor_tags=tags,
             summary_text=summary,
         )
+
+    @staticmethod
+    def evaluate_with_mdl_gate(
+        *,
+        finding_id: str,
+        description: str,
+        structural_tags: list[str] | None = None,
+        irreducible_math_proofs: list[str] | None = None,
+        k_irred: int = 1,
+        patch_locality_guards: int = 2,
+        patch_opens_collateral_break: bool = False,
+        live_armed_instances: int = 0,
+        setup_unprivileged: bool = False,
+        gate: Any | None = None,
+    ) -> Any:
+        """Continuum V14 bridge: replaces inward `k_irred` promotion with the calibrated
+        `MDLNoveltyGate` (Spec Invariant #1 — upgrades #6, #26, #27, #29)."""
+        from algevm.mdl_novelty import MDLNoveltyGate
+
+        active_gate = gate or MDLNoveltyGate()
+        return active_gate.evaluate(
+            finding_id=finding_id,
+            description=description,
+            structural_tags=structural_tags or (),
+            irreducible_math_proofs=irreducible_math_proofs or (),
+            k_irred=k_irred,
+            patch_locality_guards=patch_locality_guards,
+            patch_opens_collateral_break=patch_opens_collateral_break,
+            live_armed_instances=live_armed_instances,
+            setup_unprivileged=setup_unprivileged,
+        )

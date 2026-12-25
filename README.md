@@ -1,6 +1,6 @@
-# `algevm` — 4-Layer AlphaProof-Style Neuro-Symbolic EVM Verification Moat
+# `algevm` v4.0 — Neuro-Symbolic EVM Verification, Value Holonomy & Calibrated MDL Moat
 
-> See [ARCHITECTURE.md](ARCHITECTURE.md) for the locked 4-layer architecture contract.
+> See [MOAT_SPEC_V14.md](MOAT_SPEC_V14.md) for the **Continuum V14 (`algevm` v4.0)** 8-layer Moat Architecture Spec (Value Holonomy, Groebner/2-adic/KKT/Spectral/Gas-CSP Arithmetic, Wall-3 Live Reachability + Liquidity Grounding, Shared Lemma Blackboard, and Calibrated Anti-Goodhart MDL Novelty Gate) and [ARCHITECTURE.md](ARCHITECTURE.md) for the core bytecode substrate contract.
 
 `algevm` is the **exact bytecode co-processor** half of a 4-layer Neuro-Symbolic architecture (**AI / Swarm = The Mathematician**, **`algevm` = The Exact Bytecode Co-Processor**). It eliminates manual Solidity-to-Z3 transcription and model-vs-bytecode drift while letting models/swarms perform 100% of creative algebraic reduction, economic modeling, and `unsat_core` Proof-Judo pivoting.
 

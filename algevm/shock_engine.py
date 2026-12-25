@@ -213,7 +213,32 @@ _OZ_TIMELOCK_SELS = {"01d5062a", "134008d3", "2ab0f529", "8f2a0bb0", "c4d252f5",
 _OZ_GOVERNOR_SELS = {"02a251a3", "3932abb1", "3e4f49e6", "56781388", "7d5e81e2", "b58131b0", "c01f9e37"}
 
 
+def strip_solidity_cbor_metadata(code: bytes) -> bytes:
+    """Upgrade #31: Strip non-executable trailing Solidity CBOR metadata (IPFS/bzzr/solc hash).
+
+    Solidity appends a CBOR-encoded metadata map followed by its 2-byte big-endian length.
+    Without stripping, random bytes inside the IPFS multihash frequently match opcodes like
+    `0x47` (SELFBALANCE), `0xF1` (CALL), or `0xF4` (DELEGATECALL), causing false-positive
+    sink alerts in bytecode scanners.
+    """
+    n = len(code)
+    if n < 4:
+        return code
+    meta_len = int.from_bytes(code[-2:], "big")
+    if meta_len == 0 or meta_len + 2 > n:
+        return code
+    meta_start = n - 2 - meta_len
+    first = code[meta_start]
+    # CBOR major type 5 (map): 0xa1..0xbf (Solidity uses 0xa1/0xa2/0xa3 maps containing ipfs/bzzr/solc)
+    if 0xA1 <= first <= 0xBF:
+        meta_slice = code[meta_start : n - 2]
+        if any(marker in meta_slice for marker in (b"ipfs", b"bzzr", b"solc", b"experimental")):
+            return code[:meta_start]
+    return code
+
+
 def _extract_selectors_from_bytecode(code: bytes) -> set[str]:
+    code = strip_solidity_cbor_metadata(code)
     sels: set[str] = set()
     i, n = 0, len(code)
     while i < n:
@@ -235,7 +260,7 @@ def scan_high_impact_sinks(
     is_implementation: bool = False,
 ) -> SinkScanReport:
     """Fast (<5ms) opcode & storage high-impact sink scanner + canonical OZ boilerplate detector."""
-    code = artifact.runtime_bytecode
+    code = strip_solidity_cbor_metadata(artifact.runtime_bytecode)
     sels = _extract_selectors_from_bytecode(code)
 
     ext_calls = 0

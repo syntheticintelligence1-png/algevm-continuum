@@ -4,12 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "algevm"
-version = "3.3.0"
-description = "Neuro-Symbolic EVM Bytecode-to-Algebra Formal Verification & Adversarial Reduction Engine"
+version = "4.0.0"
+description = "Neuro-Symbolic EVM Bytecode-to-Algebra Formal Verification, Value Holonomy & MDL Moat Engine"
 requires-python = ">=3.11"
 dependencies = [
     "z3-solver>=4.12",
     "pycryptodome>=3.19",
+    "sympy>=1.12",
+    "numpy>=1.26",
 ]
 
 [project.scripts]

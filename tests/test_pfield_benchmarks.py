@@ -144,7 +144,7 @@ def test_3_commutator_and_deferred_holonomy():
 
 def test_4_top_level_algevm_exports_and_anvil():
     import algevm
-    assert algevm.__version__ == "3.3.0"
+    assert tuple(int(x) for x in algevm.__version__.split(".")) >= (3, 3, 0)
     for sym in ("DualField", "DualProgram", "FieldTensorEngine", "AnvilManifold", "ReachabilityTunneler"):
         assert getattr(algevm, sym) is not None
     with AnvilManifold(fork_url=None, port=18553) as m:

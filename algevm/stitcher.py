@@ -592,6 +592,8 @@ class MultiContractStitcher:
                 st.kv_reads.extend(cs.kv_reads)
                 st.kv_writes.extend(cs.kv_writes)
                 st.required_roles.extend(cs.required_roles)
+                if storage_owner == target_addr:
+                    st.read_slots.extend(cs.read_slots)
 
             if len(callee_steps) == 1:
                 cs = callee_steps[0]

@@ -71,6 +71,55 @@ def test_dispatcher_with_no_conjecture_is_blocked(tmp_path):
     assert "V14_NO_STEERING" in codes
 
 
+def test_cleanliness_claims_and_lazy_unsat_without_pivot_are_blocked(tmp_path):
+    # 1. Attempting to seal PROVED_SOUND raises ValueError immediately
+    led = ReceiptLedger(tmp_path / "case1", role="seam_mathematician", agent_id="m1")
+    led.emit("engine_discovery", {"anomaly_function_sets": ENGINE}, role="stage0_compiler", agent_id="s0")
+    for fn in ("deposit(uint256)", "redeem(uint256)", "settle()"):
+        led.emit("lift", {"contract": "Vault", "signature": fn, "success_paths": 1})
+    soc = SocraticDialecticLedger(led)
+    soc.register_conservation_spec(ConservationSpec(
+        spec_id="S", seam_id="x", contracts=["Vault"], backing_terms=["a"], liability_terms=["b"],
+        conservation_equation="a>=b", coupled_slots=["0", "1"], value_objective="dV>0", open_stress_questions=["?"],
+    ))
+    soc.propose_conjecture(conjecture_id="C1", spec_id="S", statement="deposit then redeem gains", targets=OWN, prediction="SAT", kill_condition="UNSAT")
+    with pytest.raises(ValueError, match="FORBIDDEN"):
+        soc.record_conjecture_verdict("C1", status="PROVED_SOUND", algevm_receipt_ids=[])
+
+    # 2. Single bounded UNSAT without !A challenge + pivot conjecture -> BLOCKED by V14_LAZY_UNSAT_WITHOUT_PIVOT!
+    cid = led.emit("cegar", {"status": "BYTECODE_FAITHFUL"})["receipt_id"]
+    soc.record_conjecture_verdict("C1", status="HYPOTHESIS_UNSAT_IN_MODEL", algevm_receipt_ids=[cid], obstruction_summary="1-tx UNSAT")
+    codes_lazy = {v["code"] for v in verify_v9_receipt_gate(tmp_path / "case1", require_v14_steering=True).violations}
+    assert "V14_LAZY_UNSAT_WITHOUT_PIVOT" in codes_lazy
+
+    # 3. After challenging safe assumption (!A) AND pivoting to child conjecture C2 -> passes steering!
+    soc.challenge_safe_assumption(
+        challenge_id="CH1", conjecture_id="C1", safe_assumption="fee hook succeeds",
+        negated_hypothesis="fee hook reverts mid-redeem", attempted_counter_route="Vault.redeem + Fee.settle",
+        assumption_broken=False, algevm_receipt_ids=[cid],
+    )
+    soc.propose_conjecture(
+        conjecture_id="C2", spec_id="S", parent_conjecture_id="C1", pivot_reason="Widen to settle()",
+        statement="deposit -> settle -> redeem breaks conservation",
+        targets=["Vault.deposit(uint256)", "Vault.redeem(uint256)", "Vault.settle()"],
+        prediction="SAT at dust", kill_condition="UNSAT",
+    )
+    cid2 = led.emit("cegar", {"status": "BYTECODE_FAITHFUL"})["receipt_id"]
+    soc.record_conjecture_verdict(
+        "C2", status="UNRESOLVED_SEARCH_BOUNDARY", algevm_receipt_ids=[cid2],
+        obstruction_summary="Bounded k=2 model exhausted; external ERC4626 callbacks unmodeled.",
+    )
+    codes_pivoted = {v["code"] for v in verify_v9_receipt_gate(tmp_path / "case1", require_v14_steering=True).violations if v["code"].startswith("V14_")}
+    assert codes_pivoted == set()
+
+    # 4. Raw forged PROVED_SOUND receipt on disk is STILL blocked by V14_CLEANLINESS_CLAIM_FORBIDDEN!
+    led2 = ReceiptLedger(tmp_path / "case2", role="seam_mathematician", agent_id="m2")
+    led2.emit("engine_discovery", {"anomaly_function_sets": ENGINE}, role="stage0_compiler", agent_id="s0")
+    led2.emit("socratic", {"kind": "conjecture", "conjecture_id": "FAKE", "status": "PROVED_SOUND"})
+    codes_forged = {v["code"] for v in verify_v9_receipt_gate(tmp_path / "case2", require_v14_steering=True).violations}
+    assert "V14_CLEANLINESS_CLAIM_FORBIDDEN" in codes_forged
+
+
 def test_real_discovery_and_session_share_one_function_namespace(tmp_path):
     """Discovery's anomaly names must match lifted names, or every conjecture would look like steering."""
     from algevm.cegar_reducer import NeuroSymbolicSession

@@ -338,14 +338,25 @@ def test_1_socratic_dialectic_and_anti_goodhart_gate() -> None:
         codes_b = {v["code"] for v in g_v10_b.violations}
         assert "V10_LEAF_ONLY_CEGAR_BLOCKED" in codes_b, f"Leaf-only conjecture should still be blocked: {codes_b}"
 
-        # Propose system_coupled conjecture and mark PROVED_SOUND without challenging safe assumption -> V10_UNPROBED_SAFE_ASSUMPTION!
+        # Propose system_coupled conjecture and mark HYPOTHESIS_UNSAT_IN_MODEL without challenging safe assumption -> V10_UNPROBED_SAFE_ASSUMPTION!
         soc.propose_conjecture(
             conjecture_id="C-COUPLED",
             spec_id="SPEC-VAULT-1",
             scope="system_coupled",
             statement="Exchange rate monotonicity holds across multi-actor deposit/transfer/redeem.",
         )
-        soc.record_conjecture_verdict("C-COUPLED", status="PROVED_SOUND", algevm_receipt_ids=["cegar_0001"])
+        # PROVED_SOUND must be rejected outright at runtime!
+        try:
+            soc.record_conjecture_verdict("C-COUPLED", status="PROVED_SOUND", algevm_receipt_ids=["cegar_0001"])
+            raise AssertionError("PROVED_SOUND must be forbidden!")
+        except ValueError:
+            pass
+        soc.record_conjecture_verdict(
+            "C-COUPLED",
+            status="HYPOTHESIS_UNSAT_IN_MODEL",
+            algevm_receipt_ids=["cegar_0001"],
+            obstruction_summary="Bounded 1-tx model returned UNSAT; external direct transfer not yet modeled.",
+        )
         g_v10_c = verify_v9_receipt_gate(tmp, require_socratic_dialectic=True)
         codes_c = {v["code"] for v in g_v10_c.violations}
         assert "V10_UNPROBED_SAFE_ASSUMPTION" in codes_c, f"Expected V10_UNPROBED_SAFE_ASSUMPTION, got {codes_c}"

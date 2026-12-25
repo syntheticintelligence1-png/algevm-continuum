@@ -32,9 +32,9 @@ Open the source after step 4 to understand names and intent. If source and bytec
 
 ## When to stop
 
-- **`UNKNOWN` or a timeout is not "safe".** Simplify the question, split it, or report it as unresolved.
-- **`UNSAT` covers only the model you gave the solver.** Check that the premises are satisfiable and state the bounds.
-- **A clean seam is a valid result.** List the conjectures you tried and what ruled each one out. Do not inflate a weak lead.
+- **`UNKNOWN` or a timeout is not "safe".** Simplify the question, split it, or widen to another engine primitive.
+- **`UNSAT` covers only the narrow model you gave the solver — NEVER protocol cleanliness.** Declaring a seam or protocol `"clean"`, `"safe"`, `"bug-free"`, or `PROVED_SOUND` is **forbidden** (`V14_CLEANLINESS_CLAIM_FORBIDDEN`). Bounded `UNSAT` (`HYPOTHESIS_UNSAT_IN_MODEL`) is a symptom of a narrow conjecture, missing external dependency, or low depth — treat it as a search blindspot, immediately run `challenge_safe_assumption(!A)`, and pivot wider/deeper (cross-contract holonomy, real external deps, depth `k >= 3` compositions, read-only reentrancy, utilization shocks, Groebner/2-adic/spectral checks).
+- **Never fabricate or inflate a weak lead either.** If your search budget genuinely exhausts without a verified break, close with `UNRESOLVED_SEARCH_BOUNDARY` and explicitly state the model bounds, unmodeled external contracts, un-lifted functions, and untested couplings where a bug could still live.
 - **If you are choosing a call to get a receipt, stop** and go back to step 3.
 
 ## What counts as a finding
@@ -65,5 +65,7 @@ Run `python -m algevm gate --manifold <DIR>`. The V14 check blocks a run when:
 | `V14_NO_STEERING` | A seam mathematician closed no conjecture of their own with later evidence |
 | `V14_CONJECTURE_REWRITTEN` | The statement, targets, prediction or kill condition changed after sealing |
 | `V14_FINDING_WITHOUT_CONJECTURE` | A payable witness is not cited by a conjecture posed before it |
+| `V14_CLEANLINESS_CLAIM_FORBIDDEN` | Any `PROVED_SOUND`, `CLEAN`, `SAFE`, or `fast_kill` receipt claiming no bugs |
+| `V14_LAZY_UNSAT_WITHOUT_PIVOT` | A worker exited with 0 breaches after bounded UNSAT without both `!A` challenge and a wider/deeper pivot conjecture |
 
 The gate checks order and links. It cannot tell whether your reasoning is good, so passing it is the minimum and not the goal. Never write a conjecture or receipt just to satisfy it.

@@ -25,7 +25,22 @@ EVIDENCE_KINDS = {
     "forge_poc", "shock_probe", "readonly_reentrancy", "compositional_leak", "spec_diff_oracle",
     "parametric_arming",
 }
-CLOSED_STATUSES = {"REFUTED_EXPLOIT", "REFUTED_LATENT", "PROVED_SOUND", "OBSTRUCTED_NEEDS_PIVOT", "SUPERSEDED_BY_PIVOT"}
+CLOSED_STATUSES = {
+    "REFUTED_EXPLOIT",
+    "REFUTED_LATENT",
+    "HYPOTHESIS_UNSAT_IN_MODEL",
+    "OBSTRUCTED_NEEDS_PIVOT",
+    "SUPERSEDED_BY_PIVOT",
+    "UNRESOLVED_SEARCH_BOUNDARY",
+}
+BREACH_STATUSES = {"REFUTED_EXPLOIT", "REFUTED_LATENT"}
+NON_BREACH_CLOSED_STATUSES = {
+    "HYPOTHESIS_UNSAT_IN_MODEL",
+    "OBSTRUCTED_NEEDS_PIVOT",
+    "SUPERSEDED_BY_PIVOT",
+    "UNRESOLVED_SEARCH_BOUNDARY",
+}
+FORBIDDEN_CLEAN_STATUSES = {"PROVED_SOUND", "CLEAN", "SAFE", "NO_BUGS", "FAST_KILL_CLEAN_SEAM"}
 _COMMITTED_FIELDS = ("statement", "targets", "prediction", "kill_condition")
 
 
@@ -70,7 +85,33 @@ def steering_violations(valid: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if early:
             block("V14_CONJECTURE_BEFORE_ENGINE", f"Conjecture(s) {early} were posed before discovery ran.")
 
+    # Block any cleanliness / "no bugs" / PROVED_SOUND / fast_kill receipts outright
+    bad_clean_receipts = sorted(
+        r["receipt_id"]
+        for r in valid
+        if r.get("kind") == "fast_kill"
+        or str(r.get("payload", {}).get("verdict", "")).upper() == "FAST_KILL_CLEAN_SEAM"
+        or (
+            r.get("kind") == "socratic"
+            and r.get("payload", {}).get("kind") == "conjecture"
+            and str(r.get("payload", {}).get("status", "")).upper() in FORBIDDEN_CLEAN_STATUSES
+        )
+    )
+    if bad_clean_receipts:
+        block(
+            "V14_CLEANLINESS_CLAIM_FORBIDDEN",
+            f"Cleanliness/soundness claim(s) {bad_clean_receipts} are forbidden. "
+            "Bounded UNSAT proves only a limit of your model/hypothesis, never that a protocol is clean.",
+        )
+
     steering_agents: set[str] = set()
+    breaching_agents: set[str] = set()
+    steered_conj_by_agent: dict[str, list[dict[str, Any]]] = {}
+    challenged_by_agent: dict[str, set[str]] = {}
+    for r in valid:
+        if r.get("kind") == "socratic" and r.get("payload", {}).get("kind") == "assumption_challenge":
+            challenged_by_agent.setdefault(r["agent_id"], set()).add(str(r["payload"].get("conjecture_id", "")))
+
     cited_before: set[str] = set()
     for (agent, cid), h in history.items():
         born, first, last = h[0]["timestamp_utc"], h[0]["payload"], h[-1]["payload"]
@@ -91,6 +132,9 @@ def steering_violations(valid: list[dict[str, Any]]) -> list[dict[str, Any]]:
             and any(r["agent_id"] == agent for r in later)
         ):
             steering_agents.add(agent)
+            steered_conj_by_agent.setdefault(agent, []).append(last)
+            if last.get("status") in BREACH_STATUSES:
+                breaching_agents.add(agent)
 
     workers = {r["agent_id"] for r in valid if r["role"] == "seam_mathematician"}
     idle = sorted(workers - steering_agents)
@@ -100,6 +144,25 @@ def steering_violations(valid: list[dict[str, Any]]) -> list[dict[str, Any]]:
             f"Worker(s) {idle or ['<none>']} closed no conjecture of their own. Each needs one with lifted "
             "`targets` not contained in a single engine anomaly, a `prediction`, a `kill_condition`, and a "
             "verdict citing evidence produced after it was posed.",
+        )
+
+    # Anti-laziness pivot check: a worker that finds 0 breaches cannot stop after a single
+    # bounded UNSAT — it MUST challenge its safe assumption (!A) AND pivot to a follow-up conjecture!
+    lazy_unsat_workers: list[str] = []
+    for agent in sorted(steering_agents - breaching_agents):
+        conjs = steered_conj_by_agent.get(agent, [])
+        has_pivot = any(c.get("parent_conjecture_id") for c in conjs) or len(
+            {tuple(sorted(c.get("targets") or [])) for c in conjs}
+        ) >= 2
+        has_challenge = bool(challenged_by_agent.get(agent))
+        if not (has_pivot and has_challenge):
+            lazy_unsat_workers.append(agent)
+    if lazy_unsat_workers:
+        block(
+            "V14_LAZY_UNSAT_WITHOUT_PIVOT",
+            f"Worker(s) {lazy_unsat_workers} exited with 0 breaches after bounded UNSAT without both "
+            "negating their blocking assumption (`challenge_safe_assumption`) AND pivoting to a wider/deeper "
+            "follow-up conjecture. Bounded UNSAT is a model/search failure, not protocol cleanliness.",
         )
 
     orphans = sorted(r["receipt_id"] for r in valid if is_payable_witness(r) and r["receipt_id"] not in cited_before)

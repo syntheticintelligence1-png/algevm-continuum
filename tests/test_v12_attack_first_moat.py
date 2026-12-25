@@ -434,7 +434,7 @@ def test_5_sink_scan_oz_boilerplate_dep_bundle_and_v12_gate() -> None:
         assert any(v["code"] == "V12_MISSING_ADVERSARIAL_SHOCK_OR_COMPOSITION" for v in g_fail.violations)
 
         # After adding a real shock_probe receipt -> MUST PASS!
-        l3.emit("shock_probe", {"shock_kind": "UTILIZATION_SHOCK", "status": "SOUND_UNDER_SHOCK"})
+        l3.emit("shock_probe", {"shock_kind": "UTILIZATION_SHOCK", "status": "NO_TRIGGER_IN_TESTED_SHOCK"})
         g_ok = verify_v9_receipt_gate(mdir, require_v11_formal=True, require_v12_attack_first=True)
         assert g_ok.passed, g_ok.violations
 

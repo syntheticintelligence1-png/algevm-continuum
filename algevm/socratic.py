@@ -29,13 +29,24 @@ from algevm.receipts import ReceiptLedger
 
 
 VALID_SCOPES = {"system_coupled", "cross_contract", "leaf_helper"}
+# Cleanliness / "no bugs" verdicts ("PROVED_SOUND", "CLEAN", "SAFE") are FORBIDDEN:
+# a bounded UNSAT proves only that ONE narrow hypothesis inside ONE simplified model
+# did not fire — never that a protocol or seam is clean.
+FORBIDDEN_CLEANLINESS_STATUSES = {
+    "PROVED_SOUND",
+    "CLEAN",
+    "SAFE",
+    "NO_BUGS",
+    "FAST_KILL_CLEAN_SEAM",
+}
 VALID_CONJECTURE_STATUS = {
     "OPEN",
     "REFUTED_EXPLOIT",
     "REFUTED_LATENT",
-    "PROVED_SOUND",
+    "HYPOTHESIS_UNSAT_IN_MODEL",
     "OBSTRUCTED_NEEDS_PIVOT",
     "SUPERSEDED_BY_PIVOT",
+    "UNRESOLVED_SEARCH_BOUNDARY",
 }
 
 
@@ -192,7 +203,7 @@ class SocraticDialecticLedger:
             raise ValueError(f"Invalid conjecture scope {scope!r}; expected one of {sorted(VALID_SCOPES)}")
         if parent_conjecture_id is not None and parent_conjecture_id in self.conjectures:
             parent = self.conjectures[parent_conjecture_id]
-            if parent.status == "OBSTRUCTED_NEEDS_PIVOT":
+            if parent.status in ("OBSTRUCTED_NEEDS_PIVOT", "HYPOTHESIS_UNSAT_IN_MODEL"):
                 parent.status = "SUPERSEDED_BY_PIVOT"
         conj = SocraticConjecture(
             conjecture_id=conjecture_id,
@@ -220,8 +231,20 @@ class SocraticDialecticLedger:
     ) -> str | None:
         if conjecture_id not in self.conjectures:
             raise KeyError(f"Unknown conjecture_id {conjecture_id!r}")
+        if status.upper() in FORBIDDEN_CLEANLINESS_STATUSES:
+            raise ValueError(
+                f"Cleanliness status {status!r} is FORBIDDEN: bounded UNSAT is a model/search limit, "
+                f"NOT proof that a protocol or seam has no bugs. Use 'HYPOTHESIS_UNSAT_IN_MODEL' "
+                f"(and immediately pivot via challenge_safe_assumption + child conjecture) or "
+                f"'UNRESOLVED_SEARCH_BOUNDARY' with explicit unmodeled blindspots."
+            )
         if status not in VALID_CONJECTURE_STATUS:
             raise ValueError(f"Invalid conjecture status {status!r}; expected one of {sorted(VALID_CONJECTURE_STATUS)}")
+        if status == "UNRESOLVED_SEARCH_BOUNDARY" and not obstruction_summary.strip():
+            raise ValueError(
+                "UNRESOLVED_SEARCH_BOUNDARY requires a non-empty `obstruction_summary` stating the exact "
+                "model bounds, unmodeled external dependencies, and untested couplings."
+            )
         conj = self.conjectures[conjecture_id]
         conj.status = status
         for rid in algevm_receipt_ids:

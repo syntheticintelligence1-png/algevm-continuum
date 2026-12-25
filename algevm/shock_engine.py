@@ -149,7 +149,7 @@ class ShockFinding:
     shock_id: str
     shock_kind: str        # UTILIZATION_SHOCK | READONLY_REENTRANCY | TWO_ACTOR_SANDWICH | HIGH_IMPACT_SINK
     target: str
-    status: str            # ANOMALY_FOUND | SOUND_UNDER_SHOCK | INCONCLUSIVE
+    status: str            # ANOMALY_FOUND | NO_TRIGGER_IN_TESTED_SHOCK | INCONCLUSIVE
     severity_hint: str     # critical | high | medium | low | info
     impact_category: str   # DIRECT_THEFT_PRINCIPAL | THEFT_UNCLAIMED_YIELD | TEMPORARY_FREEZE_FUNDS | ...
     metrics: dict[str, Any] = field(default_factory=dict)
@@ -486,7 +486,7 @@ class AdversarialShockEngine:
                         shock_id=f"{shock_id_prefix}_{idx:02d}",
                         shock_kind="READONLY_REENTRANCY",
                         target=label,
-                        status="ANOMALY_FOUND" if distorted else "SOUND_UNDER_SHOCK",
+                        status="ANOMALY_FOUND" if distorted else "NO_TRIGGER_IN_TESTED_SHOCK",
                         severity_hint="critical" if distorted else "info",
                         impact_category="DIRECT_THEFT_PRINCIPAL" if distorted else "ACCOUNTING_ONLY",
                         metrics={
@@ -586,7 +586,7 @@ class AdversarialShockEngine:
                         shock_id=f"{shock_id_prefix}_{idx:02d}",
                         shock_kind="UTILIZATION_SHOCK",
                         target=label,
-                        status="ANOMALY_FOUND" if reverted_unexpectedly else "SOUND_UNDER_SHOCK",
+                        status="ANOMALY_FOUND" if reverted_unexpectedly else "NO_TRIGGER_IN_TESTED_SHOCK",
                         severity_hint="high" if reverted_unexpectedly else "info",
                         impact_category="TEMPORARY_FREEZE_FUNDS" if reverted_unexpectedly else "ACCOUNTING_ONLY",
                         metrics={
@@ -659,7 +659,7 @@ class AdversarialShockEngine:
                 shock_id=shock_id,
                 shock_kind="TWO_ACTOR_SANDWICH",
                 target=label,
-                status="ANOMALY_FOUND" if extracted else "SOUND_UNDER_SHOCK",
+                status="ANOMALY_FOUND" if extracted else "NO_TRIGGER_IN_TESTED_SHOCK",
                 severity_hint="high" if extracted else "info",
                 impact_category=yield_category if extracted else "ACCOUNTING_ONLY",
                 metrics={

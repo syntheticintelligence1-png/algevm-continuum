@@ -117,5 +117,6 @@ with AnvilRevmBackend() as revm:          # Real Rust revm (Prague/Cancun + all 
     ro    = sess.probe_readonly_reentrancy(trigger_tx=..., observer_probes=[...])                        # Live Rust revm mid-callback dirty-view distortion detector
     util  = sess.probe_utilization_shock(protocol_addr=..., market_addr=..., market_slot_in_protocol=..., test_calls=[...]) # 100% Morpho/Aave maxWithdraw=0 shock!
     sw    = sess.probe_two_actor_sandwich(label=..., attacker=..., victim=..., value_reader=..., attacker_pre=..., victim_action=..., attacker_post=...)
-    sess.record_fast_kill_clean(seam_id="SEAM-01", reason="Survived all V12 shocks + sinks")             # Fast-kill clean seams instead of farming 1,000 receipts!
+    # Cleanliness / fast-kill claims are FORBIDDEN (`V14_CLEANLINESS_CLAIM_FORBIDDEN`):
+    # on bounded UNSAT record `HYPOTHESIS_UNSAT_IN_MODEL`, run `challenge_safe_assumption(!A)`, and pivot!
 ```

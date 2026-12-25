@@ -247,8 +247,11 @@ async def _run_enforced_seam_mathematician(seam: dict) -> dict:
         f"3. Treat anomalies as evidence, not a task list. Call `propose_conjecture(...)` with `targets` (lifted `Contract.fn(args)` "
         f"names no single anomaly already covers), a `prediction` and a `kill_condition` BEFORE running solvers. Then run the engine call "
         f"that could prove you wrong and close it with `record_conjecture_verdict(...)`, citing the receipts.\n"
-        f"4. Confirm any candidate counterexample on offline `AnvilRevmBackend` + `export_and_verify_forge_poc(...)`; "
-        f"if the seam passes all checks cleanly, seal `record_fast_kill_clean(...)`.\n"
+        f"4. Confirm any candidate counterexample on offline `AnvilRevmBackend` + `export_and_verify_forge_poc(...)`. "
+        f"NEVER declare a seam clean, safe, or `PROVED_SOUND` (`V14_CLEANLINESS_CLAIM_FORBIDDEN`): if a conjecture hits "
+        f"bounded `UNSAT`, record `HYPOTHESIS_UNSAT_IN_MODEL`, run `challenge_safe_assumption(!A)`, and pivot across wider "
+        f"contracts/deps/depth (`V14_LAZY_UNSAT_WITHOUT_PIVOT`). If budget genuinely exhausts, report `UNRESOLVED_SEARCH_BOUNDARY` "
+        f"listing exact unmodeled dependencies and blindspots (never cleanliness).\n"
     )
     worker = agent(standing_prompt, schema=SEAM_WORKER_SCHEMA, role=f"Mathematician {seam_id}")
 

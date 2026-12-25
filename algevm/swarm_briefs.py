@@ -135,9 +135,15 @@ class SwarmBriefCompiler:
             f"4. **Strict Reality Filter & Defensive Verification:** For every candidate invariant violation, verify offline against "
             f"the exact live-hydrated configuration and active Arbitrum `RoleStore` `CONTROLLER` set that an **unprivileged user** (zero admin/bot/governance calls) triggers a material `{min_payable_severity}+` invariant divergence. "
             f"Discard any revoked-controller, admin-config, known-issue, Medium-only, or dust-only issue silently. Document exact mathematical witnesses and minimal defensive Solidity patches, seal `self_verify_finding(...)` + `score_and_record_novelty(...)`, and notify `@{verifier_handle}`.\n"
-            f"5. **Clean-Seam Discipline:** If a seam survives all differential, compositional, CHC, and offline invariant stress tests cleanly, seal `record_fast_kill_clean(...)` and list the conjectures you tried and what ruled each one out.\n"
+            f"5. **Anti-Cleanliness & Pivot Law (NO CLEAN / `PROVED_SOUND` CLAIMS):** You are FORBIDDEN from declaring a seam "
+            f"clean, safe, bug-free, or `PROVED_SOUND` (blocked by `V14_CLEANLINESS_CLAIM_FORBIDDEN`). A bounded `UNSAT` proves "
+            f"ONLY that your narrow conjecture failed inside your simplified model — treat it as a modeling/search failure "
+            f"(`HYPOTHESIS_UNSAT_IN_MODEL`), immediately negate the blocking assumption via `challenge_safe_assumption(!A)`, and "
+            f"pivot wider/deeper (cross-contract holonomy, real external dependencies, depth k>=3 compositions, read-only reentrancy, "
+            f"utilization shocks, Groebner/2-adic/spectral checks). Never fabricate weak leads either: if budget genuinely exhausts "
+            f"without a verified break, record `UNRESOLVED_SEARCH_BOUNDARY` stating exact model bounds, unmodeled dependencies, and untested couplings.\n"
             + (f"\n=== SEAM-SPECIFIC MATHEMATICAL FOCUS ===\n{extra_focus}\n" if extra_focus else "")
-            + "\nPost a concise mathematical summary with exact receipt IDs and verified findings (or clean fast-kill) on the board, then park."
+            + "\nPost a concise mathematical summary with exact receipt IDs and verified findings (or exact `UNRESOLVED_SEARCH_BOUNDARY` blindspots — NEVER claim cleanliness) on the board, then park."
         )
 
     def compile_certifier_brief(
@@ -183,7 +189,7 @@ class SwarmBriefCompiler:
             f"1. **Turn-1 Cross-Seam Formal Verification (Never Idle):** Load contracts from `{snapshot_path_wsl}` "
             f"and offline `AnvilRevmBackend(chain_id={chain_id})` / `ConcreteEVM` into `NeuroSymbolicSession(..., role='red_team_breaker', agent_id='{worker_name}')`. "
             f"Test cross-seam invariants across contracts using `UnsatCoreProofJudo` counterfactual guard routing, `DifferentialSpecOracle`, `CompositionalLeakSynthesizer`, and `ParametricArmingSynthesizer`.\n"
-            f"2. **Challenge Sibling Closures & Certify Candidates Independently:** Read the board as specialist workers post findings or `UNSAT`/clean closures. "
+            f"2. **Challenge Sibling Closures & Certify Candidates Independently:** Read the board as specialist workers post findings or `HYPOTHESIS_UNSAT_IN_MODEL` / `UNRESOLVED_SEARCH_BOUNDARY` closures — NEVER accept any claim that a seam is clean or bug-free (`V14_CLEANLINESS_CLAIM_FORBIDDEN`). "
             f"For any blocked conjecture, test whether an alternate unprivileged path or multi-step sequence breaks the blocking guard via `UnsatCoreProofJudo`. "
             f"For every surviving `{min_payable_severity}+` candidate, independently re-verify mathematically & via offline Foundry property check, cross-check against all prior audit PDFs & live `RoleStore` active `CONTROLLER`s, compute `MoatScore` (`score_and_record_novelty`), compile a Stage-0 detector (`compile_causal_detector`) for every novel confirmed root cause, and seal `verify_and_gate(...)`.\n"
             f"3. **Strict-V13 Mechanical Gate Verification:** Once specialists finish, execute:\n"

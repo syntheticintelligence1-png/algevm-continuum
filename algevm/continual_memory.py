@@ -115,8 +115,8 @@ def _seed_memory() -> dict[str, Any]:
             {
                 "id": "AP-04",
                 "source_run": "GammaSwap V9 & Origin Wave 1",
-                "failure_mode": "Goodhart receipt farming on 1-tx leaf/view functions (154 leaf receipts; 1,479 PROVED_SOUND receipts) without multi-step coupled composition.",
-                "mechanical_guard": "Engine-First anomaly worklist + `record_fast_kill_clean` discipline + `--strict-v12` multi-tx/discovery requirement.",
+                "failure_mode": "Goodhart receipt farming on 1-tx leaf/view functions (154 leaf receipts; 1,479 local soundness receipts) without multi-step coupled composition.",
+                "mechanical_guard": "Engine-First anomaly worklist + `--strict-v12` multi-tx/discovery requirement + `--strict-v14` anti-cleanliness pivot gate.",
             },
             {
                 "id": "AP-05",
@@ -141,6 +141,12 @@ def _seed_memory() -> dict[str, Any]:
                 "source_run": "GMX V2 Stage-0 (V13.1 -> V13.2 architectural upgrade)",
                 "failure_mode": "Isolated single-contract Stage-0 lifting returns 0 laws on stateless DELEGATECALL handlers + external DataStore + nested tuple ABIs + RoleStore keeper guards, forcing workers to read Solidity before bytecode discovery.",
                 "mechanical_guard": "V13.2 `KVDataStoreVirtualizer` + `RoleGuardVirtualizer` + recursive tuple ABI encoder + `PUSH1..PUSH20` library DELEGATECALL inlining in `build_coupling_report` + cross-handler DataStore Stoichiometry & Desync Mining.",
+            },
+            {
+                "id": "AP-09",
+                "source_run": "Yearn Finance V14 Wave 1",
+                "failure_mode": "Workers tested 4-5 narrow local conjectures, got bounded UNSAT, stamped seams `PROVED_SOUND` / `CLEAN` / `fast_kill` with 0 `compositional_leak`, 0 `chc_spacer`, 0 `shock_probe`, 0 `readonly_reentrancy`, and 0 `desync_chain` receipts — mistaking narrow-model exhaustion for protocol cleanliness.",
+                "mechanical_guard": "Removed `record_fast_kill_clean` and `PROVED_SOUND`; added hard critical gates `V14_CLEANLINESS_CLAIM_FORBIDDEN` and `V14_LAZY_UNSAT_WITHOUT_PIVOT` forcing assumption-negation pivots and replacing cleanliness claims with `UNRESOLVED_SEARCH_BOUNDARY` blindspot reporting.",
             },
         ],
         "algebraic_archetypes": [

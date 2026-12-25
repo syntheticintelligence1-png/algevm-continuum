@@ -1375,18 +1375,10 @@ class NeuroSymbolicSession:
         self._emit_receipt("shock_probe", finding.to_dict())
         return finding
 
-    def record_fast_kill_clean(self, *, seam_id: str, reason: str, shock_receipt_ids: list[str] | None = None) -> str | None:
-        """V12: Seal a disciplined `FAST_KILL_CLEAN_SEAM` certificate after surviving shocks/sinks so
-        workers immediately rotate instead of farming 1,000 `PROVED_SOUND` checkbox receipts."""
-        return self._emit_receipt(
-            "fast_kill",
-            {
-                "seam_id": seam_id,
-                "verdict": "FAST_KILL_CLEAN_SEAM",
-                "reason": reason,
-                "shock_receipt_ids": list(shock_receipt_ids or []),
-            },
-        )
+    # NOTE: `record_fast_kill_clean` was intentionally REMOVED.
+    # Declaring a seam "clean" / `FAST_KILL_CLEAN_SEAM` is forbidden (V14_CLEANLINESS_CLAIM_FORBIDDEN).
+    # When a bounded conjecture hits UNSAT, record `HYPOTHESIS_UNSAT_IN_MODEL`, run
+    # `challenge_safe_assumption(!A)`, and pivot to deeper coupling / external deps / cross-contract math.
 
     # ---- Continuum V13 / algevm v3.0 Capability-Rise Generator Primitives (C, A, B, D) ----
 

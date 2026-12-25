@@ -51,7 +51,7 @@ VALID_RECEIPT_KINDS = {
     "shock_probe",
     "readonly_reentrancy",
     "sink_scan",
-    "fast_kill",
+    # NOTE: `"fast_kill"` REMOVED — claiming a seam is clean is forbidden (`V14_CLEANLINESS_CLAIM_FORBIDDEN`).
     # Continuum V12.2 / algevm v2.2 Engine-First Grounded Formal Discovery Receipts
     "engine_discovery",
     # Continuum V13 / algevm v3.0 Capability-Rise Generator Receipts (C, A, B, D) + V13.1 Novelty Audit
@@ -523,12 +523,35 @@ def verify_v9_receipt_gate(
                 }
             )
 
-        # Any conjecture claimed PROVED_SOUND or OBSTRUCTED_NEEDS_PIVOT must have >=1 AssumptionChallenge!
+        # Unconditionally block any cleanliness/soundness claim ("PROVED_SOUND", "CLEAN", "SAFE", "fast_kill")
+        forbidden_claims = [
+            cid
+            for cid, c in latest_conj.items()
+            if str(c.get("status", "")).upper() in ("PROVED_SOUND", "CLEAN", "SAFE", "NO_BUGS", "FAST_KILL_CLEAN_SEAM")
+        ]
+        if forbidden_claims or any(
+            r.get("kind") == "fast_kill" or str(r.get("payload", {}).get("verdict", "")).upper() == "FAST_KILL_CLEAN_SEAM"
+            for r in valid
+        ):
+            violations.append(
+                {
+                    "code": "V14_CLEANLINESS_CLAIM_FORBIDDEN",
+                    "severity": "critical",
+                    "reason": (
+                        f"Forbidden cleanliness/soundness claim detected (conjectures={sorted(forbidden_claims)}). "
+                        f"Bounded UNSAT or surviving one shock never proves a protocol clean — remove `PROVED_SOUND` "
+                        f"and `fast_kill` claims, challenge assumptions (`!A`), and pivot wider/deeper."
+                    ),
+                }
+            )
+
+        # Any conjecture closed without finding a breach must have >=1 AssumptionChallenge (!A)!
         challenged_ids = {str(r["payload"].get("conjecture_id", "")) for r in chal_recs}
         unprobed_closed = [
             cid
             for cid, c in latest_conj.items()
-            if c.get("status") in ("PROVED_SOUND", "OBSTRUCTED_NEEDS_PIVOT") and cid not in challenged_ids
+            if c.get("status") in ("HYPOTHESIS_UNSAT_IN_MODEL", "OBSTRUCTED_NEEDS_PIVOT", "UNRESOLVED_SEARCH_BOUNDARY")
+            and cid not in challenged_ids
         ]
         if unprobed_closed:
             violations.append(
@@ -536,8 +559,8 @@ def verify_v9_receipt_gate(
                     "code": "V10_UNPROBED_SAFE_ASSUMPTION",
                     "severity": "high",
                     "reason": (
-                        f"Conjecture(s) {sorted(unprobed_closed)} were marked PROVED_SOUND/OBSTRUCTED_NEEDS_PIVOT "
-                        f"with zero AssumptionChallenge receipts testing their negated safe assumption (!A)."
+                        f"Conjecture(s) {sorted(unprobed_closed)} were closed without a breach "
+                        f"and with zero AssumptionChallenge receipts testing their negated safe assumption (!A)."
                     ),
                 }
             )

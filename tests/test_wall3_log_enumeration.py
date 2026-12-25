@@ -67,3 +67,9 @@ def test_rate_limit_is_retried():
     with mock.patch("urllib.request.urlopen", side_effect=[limited, ok]), mock.patch("time.sleep") as nap:
         assert enumerate_live_instances_via_logs("http://x", "0xF", "0xT") == []
     assert nap.call_count == 1
+
+
+def test_huge_range_is_not_materialised_before_max_logs_applies():
+    # Building this many ranges up front would exhaust memory.
+    with pytest.raises(RuntimeError, match="max_logs"):
+        enumerate_with(lambda q: [PAIR_LOG], to_block=hex(10**12), max_block_span=1, max_logs=2)

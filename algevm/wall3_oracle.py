@@ -981,10 +981,10 @@ def enumerate_live_instances_via_logs(
         if max_block_span < 1:
             raise ValueError("max_block_span must be at least 1")
         end = int(_rpc(rpc_url, "eth_blockNumber", [], timeout_s) if to_block == "latest" else to_block, 16)
-        ranges = [
+        ranges = (
             (hex(lo), hex(min(lo + max_block_span - 1, end)))
             for lo in range(from_block, end + 1, max_block_span)
-        ]
+        )
     logs: List[Dict[str, Any]] = []
     for lo, hi in ranges:
         logs.extend(_rpc(rpc_url, "eth_getLogs", [{**query, "fromBlock": lo, "toBlock": hi}], timeout_s) or [])

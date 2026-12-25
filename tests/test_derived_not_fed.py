@@ -356,12 +356,34 @@ def test_lifter_structural_evidence_distinguishes_caught_from_bubbling():
     sr = MultiContractStitcher({addr: art}).build_coupling_report(skip_abi_views=True)
     by_sig = {fs.signature: (k, fs) for k, fs in sr.functions.items()}
 
+    # `settle()` mutates the external fee manager's state, so swallowing its revert rolls the
+    # fee settlement back. That callee-mutation fact is exactly what separates a fee skip from
+    # a swallowed notification; the pipeline resolves it from the protocol's own summaries, so
+    # here we supply the same signal rather than presuming every caught call settles.
+    _settle_sel = "0x" + __import__("algevm.compiler", fromlist=["keccak256"]).keccak256(b"settle()")[:4].hex()
+
+    def _settle_mutates(_tgt, sel_hex):
+        return ("0x" + sel_hex.lower().removeprefix("0x")) == _settle_sel
+
     k_c, fs_caught = by_sig["redeemSharesInKind()"]
     ev_caught = derive_structural_evidence_from_summary(
-        fs_caught, caller_class=sr.caller_classes.get(k_c, "")
+        fs_caught,
+        caller_class=sr.caller_classes.get(k_c, ""),
+        callee_mutates_state=_settle_mutates,
     )
     assert ev_caught.has_caught_call is True
     assert ev_caught.fee_or_settlement_rolled_back is True
+
+    # The SAME caught call, with a callee that mutates nothing (a pure notification), must NOT
+    # be tagged as a fee skip -- that was the over-tagging the engine used to do.
+    ev_notify = derive_structural_evidence_from_summary(
+        fs_caught, caller_class=sr.caller_classes.get(k_c, ""),
+        callee_mutates_state=lambda _t, _s: False,
+    )
+    assert ev_notify.has_caught_call is True
+    assert ev_notify.fee_or_settlement_rolled_back is False
+    assert "fee_skip" not in StructuralTagDeriver.derive(ev_notify)
+    assert "swallowed_external_call" in StructuralTagDeriver.derive(ev_notify)
 
     k_b, fs_bubble = by_sig["redeemBubbling()"]
     ev_bubble = derive_structural_evidence_from_summary(
@@ -470,3 +492,142 @@ def test_same_named_deployments_do_not_drop_observables():
     sels = {s for o in found for s in o.source_selectors}
     assert any(s.startswith("Vault@0x1.") for s in sels)
     assert any(s.startswith("Vault@0x2.") for s in sels)
+
+
+_GATES_SRC = """
+pragma solidity ^0.8.20;
+interface IFee { function settle() external; function ping() external; }
+contract Fee { uint256 public paid; function settle() external { paid += 1; } function ping() external {} }
+contract Vault {
+  address public owner; address public manager; address public borrower;
+  uint256 public ts; IFee public fee; mapping(address=>uint256) public bal;
+  function settleCaught() external { try fee.settle() {} catch {} ts -= 1; }
+  function notifyCaught() external { try fee.ping() {} catch {} ts -= 1; }
+  function guardedCaught() external { require(gasleft() > 500000); try fee.settle() {} catch {} ts -= 1; }
+  function ownerOnly(uint256 a) external { require(msg.sender==owner); ts=a; }
+  function managerOnly(uint256 a) external { require(msg.sender==manager); ts=a; }
+  function borrowerOnly(uint256 a) external { require(msg.sender==borrower); ts=a; }
+  function notOwner(uint256 a) external { require(msg.sender!=owner); ts=a; }
+  function withdraw(uint256 a) external { require(bal[msg.sender]>=a); bal[msg.sender]-=a; }
+}
+"""
+
+
+def _lift_gates():
+    from algevm.stitcher import MultiContractStitcher
+    arts = compile_solidity({"V.sol": _GATES_SRC})
+    v, f = arts["Vault"], arts["Fee"]
+    sr = MultiContractStitcher({0xBEEF: v, 0xFEE: f}).build_coupling_report(
+        skip_abi_views=True, inline_calls=True, max_inline_depth=2
+    )
+    return v, f, sr
+
+
+@_needs_solc
+def test_gasleft_floor_derived_from_runtime_bytecode():
+    """A `require(gasleft() > X)` before a caught call is read off the runtime bytecode's
+    GAS/compare/JUMPI shape, which the symbolic lifter cannot see (it models GAS as a
+    constant). The unguarded call must NOT carry the floor flag; the guarded one must."""
+    from algevm.bytecode_structure import derive_structural_evidence_from_summary
+    v, _f, sr = _lift_gates()
+    by = {fs.signature: (k, fs) for k, fs in sr.functions.items() if fs.contract == "Vault"}
+
+    kk, fs_open = by["settleCaught()"]
+    ev_open = derive_structural_evidence_from_summary(
+        fs_open, caller_class=sr.caller_classes.get(kk, ""), code=v.runtime_bytecode
+    )
+    assert ev_open.has_caught_call is True
+    assert ev_open.checks_gasleft_guard is False
+    assert ev_open.oog_in_subcall is True  # bare GAS forwarded to the sub-call (EIP-150)
+
+    kg, fs_guard = by["guardedCaught()"]
+    ev_guard = derive_structural_evidence_from_summary(
+        fs_guard, caller_class=sr.caller_classes.get(kg, ""), code=v.runtime_bytecode
+    )
+    assert ev_guard.checks_gasleft_guard is True
+
+
+@_needs_solc
+def test_swallowed_notification_is_not_fee_skip():
+    """A swallowed call whose callee mutates no state is a notification, not a fee skip, so it
+    gets the generic `swallowed_external_call` tag, never `fee_skip`/`hook_bypass`."""
+    from algevm.bytecode_structure import derive_structural_evidence_from_summary
+    from algevm.mdl_novelty import StructuralTagDeriver
+    v, f, sr = _lift_gates()
+    writes = {}
+    for k, fs in sr.functions.items():
+        writes[fs.selector] = bool(fs.write_base_slots or fs.write_mapping_roots)
+
+    def callee_mutates(_tgt, sel_hex):
+        return writes.get(sel_hex)
+
+    by = {fs.signature: (k, fs) for k, fs in sr.functions.items() if fs.contract == "Vault"}
+    ks, fs_settle = by["settleCaught()"]
+    kn, fs_notify = by["notifyCaught()"]
+    ev_settle = derive_structural_evidence_from_summary(
+        fs_settle, caller_class=sr.caller_classes.get(ks, ""),
+        code=v.runtime_bytecode, callee_mutates_state=callee_mutates)
+    ev_notify = derive_structural_evidence_from_summary(
+        fs_notify, caller_class=sr.caller_classes.get(kn, ""),
+        code=v.runtime_bytecode, callee_mutates_state=callee_mutates)
+    assert "fee_skip" in StructuralTagDeriver.derive(ev_settle)
+    assert "fee_skip" not in StructuralTagDeriver.derive(ev_notify)
+    assert "swallowed_external_call" in StructuralTagDeriver.derive(ev_notify)
+
+
+@_needs_solc
+def test_roles_resolved_to_owner_manager_borrower_from_layout():
+    """The role is read off WHICH storage word msg.sender is compared against, so owner,
+    manager and a per-position borrower are distinguished -- the coarse caller class cannot.
+    A negated `sender != owner` is NOT an owner gate."""
+    from algevm.bytecode_structure import derive_guard_evidence_from_summary
+    from algevm.wall3_oracle import classify_caller_role_from_guards
+    v, _f, sr = _lift_gates()
+    by = {fs.signature: (k, fs) for k, fs in sr.functions.items() if fs.contract == "Vault"}
+
+    def role(sig):
+        k, fs = by[sig]
+        ge = derive_guard_evidence_from_summary(fs, artifact=v, caller_class=sr.caller_classes.get(k, ""))
+        return classify_caller_role_from_guards(ge).caller_role
+
+    assert role("ownerOnly(uint256)") == "OWNER"
+    assert role("managerOnly(uint256)") == "MANAGER"
+    assert role("borrowerOnly(uint256)") == "COUNTERPARTY"
+    # `require(sender != owner)` gates nothing against an attacker EOA.
+    assert role("notOwner(uint256)") == "UNPRIVILEGED_EOA"
+    # `bal[msg.sender] >= a` mentions the caller but is not an access gate.
+    assert role("withdraw(uint256)") == "UNPRIVILEGED_EOA"
+
+
+@_needs_solc
+def test_discovery_wires_mdl_and_wall3_into_anomaly_details():
+    """The pipeline must run BOTH outward gates on every structural anomaly and attach their
+    verdicts -- derived end-to-end, nothing hand-fed. A live-armed unprivileged instance is
+    recognised, and the MDL tier binds the anomaly's novelty tier."""
+    from algevm.discovery_engine import EngineFirstDiscoveryPipeline
+    arts = compile_solidity({"V.sol": _GATES_SRC})
+    v, f = arts["Vault"], arts["Fee"]
+    v.address = 0xBEEF
+    f.address = 0xFEE
+    rep = EngineFirstDiscoveryPipeline(
+        {0xBEEF: v, 0xFEE: f}, protocol="gates",
+        live_storage={0xBEEF: {3: 100, 4: 0xFEE}},
+    ).run(run_diff_calculus=False, run_compiled_detectors=False)
+
+    structs = [a for a in rep.anomalies if a.kind.startswith("STRUCT")]
+    assert structs, "no structural anomalies emitted"
+    for a in structs:
+        assert "mdl_tier" in a.details
+        assert "wall3_verdict" in a.details
+        assert a.details["setup_role"] == "UNPRIVILEGED_EOA"
+
+    settle = next(a for a in structs if a.functions == ["settleCaught()"])
+    assert "fee_skip" in settle.details["structural_tags"]
+    assert settle.details["wall3_verdict"] == "LIVE_ARMED_UNPRIVILEGED"
+    assert settle.details["wall3_armed_instances"] == 1
+    # The caught-call shape compresses into named auditor primitives, so MDL binds it below
+    # a moat-unique tier no matter what the inward novelty score says.
+    assert settle.novelty_tier != "MOAT_UNIQUE_CANDIDATE"
+
+    notify = next(a for a in structs if a.functions == ["notifyCaught()"])
+    assert "fee_skip" not in notify.details["structural_tags"]

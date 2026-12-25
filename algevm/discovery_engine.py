@@ -45,6 +45,7 @@ from algevm.novelty_objective import MOAT_TIER_ORDER, NoveltyIrreducibilityEngin
 from algevm.receipts import ReceiptLedger
 from algevm.shock_engine import scan_high_impact_sinks
 from algevm.mdl_novelty import MDLNoveltyGate
+from algevm.steering import qualified_function
 from algevm.stitcher import MultiContractStitcher, SeamReport
 from algevm.wall3_oracle import (
     DeployedInstanceState,
@@ -202,6 +203,8 @@ class EngineFirstDiscoveryPipeline:
         agent_id: str = "engine-discovery-01",
         sym_kwargs: dict[str, Any] | None = None,
         mdl_gate: Any = None,
+        live_tvl_usd: dict[int, float] | None = None,
+        arming_predicates: dict[str, Any] | None = None,
     ) -> None:
         if not contracts:
             raise ValueError("EngineFirstDiscoveryPipeline requires non-empty real compiled/deployed `contracts`.")
@@ -215,6 +218,8 @@ class EngineFirstDiscoveryPipeline:
         self.agent_id = agent_id
         self.sym_kwargs = dict(sym_kwargs or {"max_paths": 8, "max_steps": 3500, "max_loop_unroll": 2})
         self.mdl_gate = mdl_gate
+        self.live_tvl_usd = dict(live_tvl_usd or {})
+        self.arming_predicates = dict(arming_predicates or {})
 
     def run(
         self,
@@ -335,6 +340,7 @@ class EngineFirstDiscoveryPipeline:
         conservation_laws: list[dict[str, Any]] = []
         diagnostics: list[str] = []
         joint_functions: dict[str, Any] = {}
+        struct_inputs: list[tuple[int, ContractArtifact, dict[str, Any], dict[str, str]]] = []
         joint_caller_classes: dict[str, str] = {}
         joint_edges: list[dict[str, Any]] = []
         joint_seams: list[dict[str, Any]] = []
@@ -370,6 +376,7 @@ class EngineFirstDiscoveryPipeline:
             lifted_feasible_total += feasible_here
             if feasible_here == 0 and sr.functions:
                 diagnostics.append(f"{art.name}: 0/{len(sr.functions)} selectors yielded feasible paths within step budget")
+            struct_inputs.append((addr, art, sr.functions, sr.caller_classes))
             joint_functions.update(sr.functions)
             joint_caller_classes.update(sr.caller_classes)
             joint_edges.extend(sr.coupling_edges)
@@ -624,7 +631,6 @@ class EngineFirstDiscoveryPipeline:
         # 2b-struct (post-pass): derive the structural shape of every lifted selector from
         # the symbolic summaries, then run BOTH outward gates on it. This runs after all
         # contracts are lifted so a swallowed callee can be resolved across the protocol.
-        _art_by_name = {c.name: c for c in world_contracts.values()}
         # 2b-struct. Derive structural tags (caught-call / CEI / access-gap) for every lifted
         # selector straight from the symbolic summaries, so a swarm worker starts from the
         # structural shape too. Uses the lifter rather than opcode patterns: a "caught" call
@@ -649,24 +655,26 @@ class EngineFirstDiscoveryPipeline:
             # Slots that SOME function in this contract gates on msg.sender. An open
             # entrypoint writing one of these is an access asymmetry; without the
             # comparison, "permissionless and writes" is every deposit() ever written.
-            gated_by_contract: dict[str, set[int]] = {}
-            for _k, _fs in joint_functions.items():
-                if joint_caller_classes.get(_k, "") == "PERMISSIONLESS_EOA":
-                    continue
-                for _ps in _fs.success_paths:
-                    gated_by_contract.setdefault(_fs.contract, set()).update(_slot_ints(_ps.written_slots))
+            gated_by_addr: dict[int, set[int]] = {}
+            for _a, _art, _fns, _ccs in struct_inputs:
+                for _k, _fs in _fns.items():
+                    if _fs.contract != _art.name or _ccs.get(_k, "") == "PERMISSIONLESS_EOA":
+                        continue
+                    for _ps in _fs.success_paths:
+                        gated_by_addr.setdefault(_a, set()).update(_slot_ints(_ps.written_slots))
 
             # Resolve whether a swallowed callee actually mutates state, by target when
             # the address is concrete and by unique selector otherwise. Unresolved stays
             # None so the tag deriver does NOT claim a fee/settlement skip.
             _writes_by_addr_sel: dict[tuple[int, str], bool] = {}
             _writes_by_sel: dict[str, set[bool]] = {}
-            for _k, _fs in joint_functions.items():
-                _a = next((x for x, c in world_contracts.items() if c.name == _fs.contract), None)
-                _wr = bool(_fs.write_base_slots or _fs.write_mapping_roots)
-                if _a is not None:
-                    _writes_by_addr_sel[(int(_a), _fs.selector)] = _wr
-                _writes_by_sel.setdefault(_fs.selector, set()).add(_wr)
+            for _a, _art, _fns, _ccs in struct_inputs:
+                for _fs in _fns.values():
+                    if _fs.contract != _art.name:
+                        continue
+                    _wr = bool(_fs.write_base_slots or _fs.write_mapping_roots)
+                    _writes_by_addr_sel[(_a, _fs.selector)] = _wr
+                    _writes_by_sel.setdefault(_fs.selector, set()).add(_wr)
 
             def _callee_mutates(tgt, sel_hex):
                 if tgt is not None:
@@ -678,19 +686,19 @@ class EngineFirstDiscoveryPipeline:
                     return next(iter(opts))
                 return None
 
-            for fn_key, fs in joint_functions.items():
-                art = _art_by_name.get(fs.contract)
-                if art is None:
-                    continue
-                addr = int(art.address)
-                bsha = sha_by_addr.get(addr, art.bytecode_sha256)
-                cc = joint_caller_classes.get(fn_key, "")
+            for addr, art, fn_key, fs, cc in [
+                (_a, _art, _k, _fs, _ccs.get(_k, ""))
+                for _a, _art, _fns, _ccs in struct_inputs
+                for _k, _fs in _fns.items()
+                if _fs.contract == _art.name
+            ]:
+                bsha = sha_by_addr[addr]
                 ev = derive_structural_evidence_from_summary(
                     fs,
                     caller_class=cc,
                     code=art.runtime_bytecode,
                     callee_mutates_state=_callee_mutates,
-                    sender_gated_slots=gated_by_contract.get(fs.contract, set()),
+                    sender_gated_slots=gated_by_addr.get(addr, set()),
                 )
                 if not (ev.has_caught_call or ev.external_call_before_state_write):
                     continue
@@ -698,34 +706,28 @@ class EngineFirstDiscoveryPipeline:
                 if not tags:
                     continue
 
-                # Wall-3: is any LIVE instance of this contract armed for this function,
-                # and is the setup path unprivileged? Armed means the accounting state
-                # the function reads is actually populated on-chain (ARB-01 died here).
+                # Wall-3 needs a predicate saying which state makes THIS function exploitable.
+                # Bytecode shape alone does not supply one, so without it arming is unknown.
                 guard_ev = derive_guard_evidence_from_summary(
                     fs, artifact=art, caller_class=cc
                 )
                 setup_step = classify_caller_role_from_guards(guard_ev)
-                # "Armed" = the state this function touches is populated on-chain. Read
-                # AND written slots count: a function whose accounting slots are all zero
-                # has nothing to drain (this is exactly how ARB-01 failed Wall-3).
-                read_ints: set[int] = set()
-                for _ps in fs.success_paths:
-                    read_ints |= _slot_ints(_ps.read_slots) | _slot_ints(_ps.written_slots)
                 live_slots = self.live_storage.get(addr, {})
-                w3 = Wall3LiveReachabilityOracle.evaluate_all_instances(
-                    finding_id=f"{art.name}.{fs.signature}",
-                    instances=(
-                        [DeployedInstanceState(
+                armed_when = self.arming_predicates.get(f"{art.name}.{fs.signature}")
+                w3_verdict, w3_armed, w3_payable = "ARMING_NOT_EVALUATED", 0, False
+                if armed_when is not None and live_slots:
+                    w3 = Wall3LiveReachabilityOracle.evaluate_all_instances(
+                        finding_id=f"{art.name}.{fs.signature}",
+                        instances=[DeployedInstanceState(
                             instance_id=hex(addr), address=hex(addr), protocol=self.protocol,
-                            tvl_usd=0.0, state={"slots": dict(live_slots)},
-                        )] if live_slots else []
-                    ),
-                    is_armed_fn=lambda st, _r=read_ints: any(
-                        int(st.get("slots", {}).get(k, 0)) != 0 for k in _r
-                    ),
-                    setup_steps=[setup_step],
-                    min_armed_tvl_usd=0.0,
-                )
+                            tvl_usd=float(self.live_tvl_usd.get(addr, 0.0)), state=dict(live_slots),
+                        )],
+                        is_armed_fn=armed_when,
+                        setup_steps=[setup_step],
+                    )
+                    w3_verdict = w3.verdict if w3.setup_path_unprivileged else "PRIVILEGED_SETUP_ONLY"
+                    w3_armed = w3.currently_armed_instances
+                    w3_payable = bool(w3.payable_live_eligible and w3.setup_path_unprivileged)
 
                 mdl = evaluate_finding_from_structure(
                     mdl_gate,
@@ -735,8 +737,8 @@ class EngineFirstDiscoveryPipeline:
                         f"{tags} (caller_class={cc or 'UNKNOWN'})"
                     ),
                     evidence=ev,
-                    live_armed_instances=w3.currently_armed_instances,
-                    setup_unprivileged=w3.setup_path_unprivileged,
+                    live_armed_instances=w3_armed,
+                    setup_unprivileged=setup_step.is_unprivileged_or_autonomous,
                 )
                 anomalies.append(
                     EngineAnomaly(
@@ -761,9 +763,9 @@ class EngineFirstDiscoveryPipeline:
                             "mdl_bits": mdl.total_mdl_bits,
                             "mdl_sentence": mdl.compressed_sentence,
                             "mdl_rejection_reasons": list(mdl.rejection_reasons),
-                            "wall3_verdict": w3.verdict,
-                            "wall3_armed_instances": w3.currently_armed_instances,
-                            "wall3_payable_live_eligible": w3.payable_live_eligible,
+                            "wall3_verdict": w3_verdict,
+                            "wall3_armed_instances": w3_armed,
+                            "wall3_payable_live_eligible": w3_payable,
                         },
                     )
                 )
@@ -951,6 +953,9 @@ class EngineFirstDiscoveryPipeline:
                     "grounded_bytecode_sha256s": report.grounded_bytecode_sha256s[:8],
                     "evm_backend": evm_backend,
                     "anomaly_count": len(report.anomalies),
+                    "anomaly_function_sets": [
+                        [qualified_function(a.contract, f) for f in a.functions] for a in report.anomalies
+                    ],
                     "verified_anomaly_count": sum(1 for a in report.anomalies if a.concrete_verified),
                     "conservation_law_count": len(report.discovered_conservation_laws),
                     "compiled_detectors_fired": report.compiled_detectors_fired,

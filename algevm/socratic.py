@@ -97,6 +97,9 @@ class SocraticConjecture:
     status: str = "OPEN"
     algevm_receipt_ids: list[str] = field(default_factory=list)
     obstruction_summary: str = ""       # Exact algebraic or unsat_core obstruction observed
+    targets: list[str] = field(default_factory=list)  # "Contract.fn(args)" this conjecture is about
+    prediction: str = ""                # What the engine is expected to return, sealed before running it
+    kill_condition: str = ""            # The result that would make the agent abandon the conjecture
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -110,6 +113,9 @@ class SocraticConjecture:
             "status": self.status,
             "algevm_receipt_ids": list(self.algevm_receipt_ids),
             "obstruction_summary": self.obstruction_summary,
+            "targets": list(self.targets),
+            "prediction": self.prediction,
+            "kill_condition": self.kill_condition,
         }
 
 
@@ -174,6 +180,9 @@ class SocraticDialecticLedger:
         scope: str = "system_coupled",
         parent_conjecture_id: str | None = None,
         pivot_reason: str = "",
+        targets: list[str] | None = None,
+        prediction: str = "",
+        kill_condition: str = "",
     ) -> SocraticConjecture:
         if spec_id not in self.specs:
             raise KeyError(
@@ -193,6 +202,9 @@ class SocraticDialecticLedger:
             parent_conjecture_id=parent_conjecture_id,
             pivot_reason=pivot_reason,
             status="OPEN",
+            targets=sorted(set(targets or [])),
+            prediction=prediction.strip(),
+            kill_condition=kill_condition.strip(),
         )
         self.conjectures[conjecture_id] = conj
         self._seal(conj.to_dict())

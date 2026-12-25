@@ -554,6 +554,7 @@ def derive_structural_evidence_from_summary(
     rounding = False
     loops = False
     settles = False
+    feeds_state = False
     gas_forwarded = False
     gas_floor = False
 
@@ -594,7 +595,7 @@ def derive_structural_evidence_from_summary(
                 if is_static:
                     pass  # a read-only call settles nothing; it cannot be a fee/hook skip
                 elif caught_call_feeds_state(ps, ec):
-                    settles = True
+                    settles = feeds_state = True
                 else:
                     val = _as_int(getattr(ec, "value", None))
                     if val:
@@ -628,7 +629,7 @@ def derive_structural_evidence_from_summary(
         oog_in_subcall=bool(caught and gas_forwarded),
         checks_gasleft_guard=gas_floor,
         fee_or_settlement_rolled_back=bool(caught and settles),
-        caught_call_result_feeds_state=settles,
+        caught_call_result_feeds_state=feeds_state,
         external_call_before_state_write=bool(has_ext and has_writes),
         # An open entrypoint is only an access GAP when it writes a slot that some OTHER
         # function in the same protocol does gate on msg.sender. Without that asymmetry,

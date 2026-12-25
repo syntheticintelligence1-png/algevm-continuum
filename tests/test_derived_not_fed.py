@@ -603,7 +603,7 @@ def test_roles_resolved_to_owner_manager_borrower_from_layout():
 def test_discovery_wires_mdl_and_wall3_into_anomaly_details():
     """The pipeline must run BOTH outward gates on every structural anomaly and attach their
     verdicts -- derived end-to-end, nothing hand-fed. A live-armed unprivileged instance is
-    recognised, and the MDL tier binds the anomaly's novelty tier."""
+    not assumed, and the MDL tier binds the anomaly's novelty tier."""
     from algevm.discovery_engine import EngineFirstDiscoveryPipeline
     arts = compile_solidity({"V.sol": _GATES_SRC})
     v, f = arts["Vault"], arts["Fee"]
@@ -623,11 +623,46 @@ def test_discovery_wires_mdl_and_wall3_into_anomaly_details():
 
     settle = next(a for a in structs if a.functions == ["settleCaught()"])
     assert "fee_skip" in settle.details["structural_tags"]
-    assert settle.details["wall3_verdict"] == "LIVE_ARMED_UNPRIVILEGED"
-    assert settle.details["wall3_armed_instances"] == 1
-    # The caught-call shape compresses into named auditor primitives, so MDL binds it below
-    # a moat-unique tier no matter what the inward novelty score says.
-    assert settle.novelty_tier != "MOAT_UNIQUE_CANDIDATE"
+    # Populated storage is not an exploit condition, so with no predicate arming is unknown.
+    assert settle.details["wall3_verdict"] == "ARMING_NOT_EVALUATED"
+    # The try/catch + fee-skip shape is FULLY named by crowd grammar primitives (zero
+    # irreducible residual), so MDL must demote it to crowd-compressible -- more named
+    # tokens means MORE compressible, not more novel -- and that binds the novelty tier.
+    assert settle.details["mdl_tier"] == "CROWD_COMPRESSIBLE_HIGH_DUP_RISK"
+    assert settle.novelty_tier == "COMMODITY_HIGH_DUP_RISK"
+    assert settle.moat_score <= 0.25
+    assert settle.details["wall3_payable_live_eligible"] is False
 
     notify = next(a for a in structs if a.functions == ["notifyCaught()"])
     assert "fee_skip" not in notify.details["structural_tags"]
+
+
+@_needs_solc
+def test_wall3_payability_needs_predicate_tvl_and_open_caller():
+    from algevm.discovery_engine import EngineFirstDiscoveryPipeline
+    arts = compile_solidity({"V.sol": _GATES_SRC})
+
+    def details(threshold=None, tvl=5_000_000.0):
+        preds = {} if threshold is None else {
+            f"Vault.{fn}()": (lambda slots: slots.get(3, 0) > threshold) for fn in ("settleCaught", "notifyCaught")
+        }
+        rep = EngineFirstDiscoveryPipeline(
+            {0xBEEF: arts["Vault"], 0xFEE: arts["Fee"]}, protocol="gates",
+            live_storage={0xBEEF: {3: 100, 4: 0xFEE}}, live_tvl_usd={0xBEEF: tvl}, arming_predicates=preds,
+        ).run(run_diff_calculus=False, run_compiled_detectors=False)
+        return next(a.details for a in rep.anomalies if a.functions == ["settleCaught()"] and a.kind.startswith("STRUCT"))
+
+    assert details()["wall3_payable_live_eligible"] is False
+    assert details(threshold=100)["wall3_payable_live_eligible"] is False
+    assert details(threshold=50, tvl=0.0)["wall3_payable_live_eligible"] is False
+    assert details(threshold=50)["wall3_payable_live_eligible"] is True
+
+
+@_needs_solc
+def test_same_named_deployments_each_get_structural_anomalies():
+    from algevm.discovery_engine import EngineFirstDiscoveryPipeline
+    arts = compile_solidity({"V.sol": _GATES_SRC})
+    rep = EngineFirstDiscoveryPipeline(
+        {0xBEEF: arts["Vault"], 0xCAFE: arts["Vault"], 0xFEE: arts["Fee"]}, protocol="gates",
+    ).run(run_diff_calculus=False, run_compiled_detectors=False)
+    assert {a.address for a in rep.anomalies if a.functions == ["settleCaught()"] and a.kind.startswith("STRUCT")} == {hex(0xBEEF), hex(0xCAFE)}

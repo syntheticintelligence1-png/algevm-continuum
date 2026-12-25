@@ -33,6 +33,46 @@ class EconomicObservable:
         return self.evaluator(state)
 
 
+@dataclass(frozen=True)
+class AbiEntry:
+    """Minimal ABI/bytecode-derived descriptor of one externally callable function.
+
+    These fields are what a bytecode/ABI extractor already yields (selector, arity,
+    return types, mutability, and the set of storage slots the function reads). The
+    registry derives observables from this STRUCTURE, not from a hardcoded name list,
+    so a getter named `grossAssetValue()` is still discovered even though no pattern
+    mentions it.
+    """
+    name: str
+    inputs: Tuple[str, ...] = ()
+    outputs: Tuple[str, ...] = ()
+    state_mutability: str = "view"  # "view" | "pure" | "nonpayable" | "payable"
+    reads_slots: Tuple[str, ...] = ()
+
+    @property
+    def selector(self) -> str:
+        return f"{self.name}({','.join(self.inputs)})"
+
+
+_NUMERIC_ABI_TYPES = ("uint", "int")
+
+
+def _is_numeric_type(t: str) -> bool:
+    t = t.strip().lower()
+    return t.startswith(_NUMERIC_ABI_TYPES)
+
+
+def _classify_selector(selector: str) -> Optional[Tuple[str, str, str, str]]:
+    """Return (observable_name, kind, unit, description) if `selector` matches a known
+    economic pattern, else None. Used only as a LABELER on top of structural discovery,
+    never as the gate that decides whether a function is an observable."""
+    for obs_base, kind, unit, patterns, desc in _OBSERVABLE_PATTERNS:
+        for pat in patterns:
+            if selector == pat or selector.startswith(pat):
+                return obs_base, kind, unit, desc
+    return None
+
+
 # Canonical ABI selector heuristics for auto-discovery across ERC-4626, AMMs, Lending, Vaults, Queues
 _OBSERVABLE_PATTERNS: List[Tuple[str, str, str, Tuple[str, ...], str]] = [
     ("total_assets", "ASSETS", "TOKEN", ("totalAssets()", "calcGav()", "getManagedAssets()", "getTotalAssets()"), "Gross protocol assets under management"),
@@ -104,32 +144,7 @@ class ObservableRegistry:
                 self.register(obs)
                 discovered.append(obs)
 
-        # Synthesize derived conservation observables whenever assets & liabilities coexist
-        if "total_assets" in self._obs and ("total_debt" in self._obs or "total_supply" in self._obs):
-            liab_key = "total_debt" if "total_debt" in self._obs else "total_supply"
-            solv = EconomicObservable(
-                name="protocol_solvency",
-                kind="SOLVENCY",
-                unit="TOKEN",
-                description=f"Derived conservation observable: total_assets - {liab_key}",
-                source_selectors=self._obs["total_assets"].source_selectors + self._obs[liab_key].source_selectors,
-                evaluator=lambda st, lk=liab_key: st.get("total_assets", 0) - st.get(lk, 0),
-            )
-            self.register(solv)
-            discovered.append(solv)
-
-        if "total_assets" in self._obs and "total_supply" in self._obs and "implied_nav_per_share" not in self._obs:
-            nav = EconomicObservable(
-                name="implied_nav_per_share",
-                kind="PRICE",
-                unit="WAD",
-                description="Derived exact rational NAV per share: total_assets / total_supply",
-                source_selectors=self._obs["total_assets"].source_selectors + self._obs["total_supply"].source_selectors,
-                evaluator=lambda st: Fraction(st["total_assets"], st["total_supply"]) if st.get("total_supply", 0) > 0 else Fraction(0),
-            )
-            self.register(nav)
-            discovered.append(nav)
-
+        discovered.extend(self._synthesize_derived_conservation())
         return discovered
 
     def bind_pnl_and_victim_observables(
@@ -184,6 +199,134 @@ class ObservableRegistry:
             elif name in state:
                 out[name] = state[name]
         return out
+
+    def discover_from_abi(
+        self,
+        contract_abis: Dict[str, Sequence["AbiEntry"]],
+        *,
+        include_unclassified: bool = True,
+    ) -> List[EconomicObservable]:
+        """
+        Structurally derive Layer-L2 observables from ABI/bytecode descriptors instead
+        of a closed name table.
+
+        A function is a candidate scalar economic observable iff it is read-only
+        (`view`/`pure`), takes zero inputs, and returns exactly one numeric value. Known
+        patterns only LABEL the kind/unit; an unrecognized getter (e.g. `grossAssetValue()`)
+        is still captured as an `UNCLASSIFIED_SCALAR` candidate so nothing off-list is
+        invisible. Candidates are also keyed by the storage slots they read, which lets
+        `find_redundant_observable_pairs` and the value-agreement miner pair independent
+        code paths that touch the same state.
+        """
+        discovered: List[EconomicObservable] = []
+        # Group matched selectors per canonical observable so calcGav()+totalAssets() still merge.
+        classified: Dict[str, Tuple[str, str, str, List[str], List[str]]] = {}
+        for cname, entries in contract_abis.items():
+            for e in entries:
+                if e.state_mutability.lower() not in ("view", "pure"):
+                    continue
+                if len(e.inputs) != 0:
+                    continue
+                numeric_outs = [o for o in e.outputs if _is_numeric_type(o)]
+                if len(numeric_outs) != 1:
+                    continue
+                qualified = f"{cname}.{e.selector}"
+                hit = _classify_selector(e.selector)
+                if hit is not None:
+                    obs_base, kind, unit, desc = hit
+                    bucket = classified.setdefault(obs_base, (kind, unit, desc, [], []))
+                    bucket[3].append(qualified)
+                    bucket[4].extend(e.reads_slots)
+                elif include_unclassified:
+                    name = f"scalar::{cname}.{e.name}"
+                    obs = EconomicObservable(
+                        name=name,
+                        kind="UNCLASSIFIED_SCALAR",
+                        unit="RAW",
+                        description=f"Structurally-derived zero-arg numeric getter {qualified} (off-pattern)",
+                        source_selectors=(qualified,),
+                        source_slots=tuple(e.reads_slots),
+                    )
+                    self.register(obs)
+                    discovered.append(obs)
+
+        for obs_base, (kind, unit, desc, sels, slots) in classified.items():
+            obs = EconomicObservable(
+                name=obs_base,
+                kind=kind,
+                unit=unit,
+                description=desc,
+                source_selectors=tuple(sorted(set(sels))),
+                source_slots=tuple(sorted(set(slots))),
+            )
+            self.register(obs)
+            discovered.append(obs)
+
+        discovered.extend(self._synthesize_derived_conservation())
+        return discovered
+
+    def _synthesize_derived_conservation(self) -> List[EconomicObservable]:
+        """Append derived conservation observables whenever assets & liabilities coexist."""
+        out: List[EconomicObservable] = []
+        if "total_assets" in self._obs and ("total_debt" in self._obs or "total_supply" in self._obs) and "protocol_solvency" not in self._obs:
+            liab_key = "total_debt" if "total_debt" in self._obs else "total_supply"
+            out.append(self.register(EconomicObservable(
+                name="protocol_solvency",
+                kind="SOLVENCY",
+                unit="TOKEN",
+                description=f"Derived conservation observable: total_assets - {liab_key}",
+                source_selectors=self._obs["total_assets"].source_selectors + self._obs[liab_key].source_selectors,
+                evaluator=lambda st, lk=liab_key: st.get("total_assets", 0) - st.get(lk, 0),
+            )))
+        if "total_assets" in self._obs and "total_supply" in self._obs and "implied_nav_per_share" not in self._obs:
+            out.append(self.register(EconomicObservable(
+                name="implied_nav_per_share",
+                kind="PRICE",
+                unit="WAD",
+                description="Derived exact rational NAV per share: total_assets / total_supply",
+                source_selectors=self._obs["total_assets"].source_selectors + self._obs["total_supply"].source_selectors,
+                evaluator=lambda st: Fraction(st["total_assets"], st["total_supply"]) if st.get("total_supply", 0) > 0 else Fraction(0),
+            )))
+        return out
+
+    def mine_redundant_pairs_by_value(
+        self,
+        selectors: Sequence[str],
+        probe_states: Sequence[Dict[str, Any]],
+        eval_selector: Callable[[str, Dict[str, Any]], Any],
+        *,
+        min_distinct_values: int = 2,
+    ) -> List[Tuple[str, str, str]]:
+        """
+        Derive redundant-computation pairs from OBSERVED agreement, not a name bucket
+        (Upgrade #21, honestly grounded).
+
+        Two selectors are flagged as computing the same quantity iff they return equal
+        values on EVERY probe state AND the quantity actually varies across the probe set
+        (>= `min_distinct_values` distinct values), so trivially-constant getters are not
+        reported as spuriously equivalent. A divergence on any state is a redundant-
+        computation inequivalence bug witness and is returned with a `DIVERGES@` tag.
+        """
+        sels = list(selectors)
+        # Precompute each selector's value vector across probe states.
+        vectors: Dict[str, List[Any]] = {}
+        for sel in sels:
+            vectors[sel] = [eval_selector(sel, st) for st in probe_states]
+
+        pairs: List[Tuple[str, str, str]] = []
+        for i in range(len(sels)):
+            for j in range(i + 1, len(sels)):
+                a, b = sels[i], sels[j]
+                va, vb = vectors[a], vectors[b]
+                distinct = len({str(x) for x in va} | {str(x) for x in vb})
+                if distinct < min_distinct_values:
+                    continue
+                diverge_idx = [k for k in range(len(probe_states)) if va[k] != vb[k]]
+                if not diverge_idx:
+                    pairs.append((f"value_equiv::{a}~{b}", a, b))
+                else:
+                    pairs.append((f"DIVERGES@states{diverge_idx}::{a}!={b}", a, b))
+        return pairs
 
     def find_redundant_observable_pairs(self) -> List[Tuple[str, str, str]]:
         """

@@ -267,6 +267,7 @@ def __getattr__(name: str):
         "ObservableEvalResult",
         "ObservableRegistry",
         "STANDARD_VIEW_PROBES",
+        "AbiEntry",
     }
     _bb = {
         "BlackboardLemma",
@@ -285,6 +286,9 @@ def __getattr__(name: str):
         "IRREDUCIBLE_MATH_COMPONENTS",
         "MDLNoveltyVerdict",
         "MDLNoveltyGate",
+        "StructuralEvidence",
+        "StructuralTagDeriver",
+        "evaluate_finding_from_structure",
     }
     _w3 = {
         "DeployedInstanceState",
@@ -292,6 +296,9 @@ def __getattr__(name: str):
         "InstanceArmingStatus",
         "Wall3ReachabilityReport",
         "Wall3LiveReachabilityOracle",
+        "GuardEvidence",
+        "classify_caller_role_from_guards",
+        "enumerate_live_instances_via_logs",
         "LiquidityPool",
         "LiquidityProfitReport",
         "LiveLiquidityOracle",

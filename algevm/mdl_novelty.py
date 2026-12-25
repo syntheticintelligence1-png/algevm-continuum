@@ -364,3 +364,120 @@ class MDLNoveltyGate:
         if verdict.tier == "CROWD_COMPRESSIBLE_HIGH_DUP_RISK":
             return round(0.05 * verdict.calibrated_p_unique, 4)
         return round((verdict.total_mdl_bits / 10.0) * verdict.calibrated_p_unique * (0.3 + 0.7 * verdict.calibrated_p_paid), 4)
+
+
+# ----------------------------------------------------------------------------
+# Structural-Tag Deriver (#29 anti-Goodhart): derive grammar tags from the
+# finding's ACTUAL bytecode/trace structure instead of trusting hand-passed tags.
+# ----------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class StructuralEvidence:
+    """Bytecode/trace-extracted structural features of a candidate finding.
+
+    Every field is something a tracer/lifter already produces, not a human label:
+      - opcodes present on the vulnerable path (e.g. a CALL whose failure is caught),
+      - whether the catch/returndata path swallows empty revert data,
+      - whether an out-of-gas occurred in a sub-call frame,
+      - whether a gas-left guard protects the caught call,
+      - state slots written before the revert that then roll back,
+      - the minimal set of guard insertions that closes the finding.
+    """
+    has_caught_call: bool = False          # try/catch style: CALL + success-branch with no revert bubble
+    swallows_empty_revert: bool = False    # catch path keys on returndatasize()==0
+    oog_in_subcall: bool = False           # sub-frame hit the 63/64 gas ceiling
+    checks_gasleft_guard: bool = False     # a gasleft() lower-bound require protects the call
+    fee_or_settlement_rolled_back: bool = False
+    external_call_before_state_write: bool = False  # CEI violation
+    missing_sender_guard: bool = False     # entrypoint reaches sensitive state with no msg.sender check
+    uses_spot_reserves_as_price: bool = False
+    rounding_divmul_on_path: bool = False
+    unbounded_loop_on_path: bool = False
+    # Minimal repair footprint (derived by the patch synthesizer, #11):
+    min_guard_insertions: int = 0
+    patch_opens_collateral_break: bool = False
+
+
+class StructuralTagDeriver:
+    """Maps StructuralEvidence -> AUDITOR_MECHANISM_GRAMMAR structural tags.
+
+    This is the honest replacement for hand-passing `structural_tags` into the gate:
+    tags are entailed by observed opcode/trace structure, so an agent cannot dodge the
+    crowd-compression check by simply omitting the tag, and cannot earn `MOAT_UNIQUE`
+    by dressing a try/catch+OOG finding in mathematical prose.
+    """
+
+    @staticmethod
+    def derive(ev: StructuralEvidence) -> List[str]:
+        tags: List[str] = []
+        # gas-grief: an OOG in a sub-call that is NOT protected by a gasleft guard.
+        if ev.oog_in_subcall and not ev.checks_gasleft_guard:
+            tags.append("eip150_63_64")
+            tags.append("gas_starvation")
+        if ev.has_caught_call and ev.swallows_empty_revert:
+            tags.append("unguarded_try_catch")
+            tags.append("empty_revert_data")
+        if ev.fee_or_settlement_rolled_back and ev.has_caught_call:
+            tags.append("fee_skip")
+            tags.append("hook_bypass")
+        if ev.external_call_before_state_write:
+            tags.append("cei_dirty_window")
+        if ev.missing_sender_guard:
+            tags.append("missing_access_control")
+        if ev.uses_spot_reserves_as_price:
+            tags.append("spot_oracle")
+        if ev.rounding_divmul_on_path:
+            tags.append("rounding_single_step")
+        if ev.unbounded_loop_on_path:
+            tags.append("unbounded_loop_dos")
+        # De-dup while preserving order.
+        seen: Set[str] = set()
+        out: List[str] = []
+        for t in tags:
+            if t not in seen:
+                seen.add(t)
+                out.append(t)
+        return out
+
+    @staticmethod
+    def derive_patch_locality(ev: StructuralEvidence) -> Tuple[int, bool]:
+        """Return (patch_locality_guards, patch_opens_collateral_break) derived from the
+        minimal repair footprint, so Channel-B shallowness is not a caller-supplied number."""
+        guards = int(ev.min_guard_insertions)
+        if guards <= 0:
+            # If structure shows a single caught-call/OOG shape, the canonical fix is one
+            # gasleft lower-bound guard; if it shows a missing sender check, one require.
+            if (ev.oog_in_subcall and ev.has_caught_call) or ev.missing_sender_guard:
+                guards = 1
+            else:
+                guards = 2
+        return guards, bool(ev.patch_opens_collateral_break)
+
+
+def evaluate_finding_from_structure(
+    gate: "MDLNoveltyGate",
+    *,
+    finding_id: str,
+    description: str,
+    evidence: StructuralEvidence,
+    irreducible_math_proofs: Sequence[str] = (),
+    k_irred: int = 1,
+    live_armed_instances: int = 0,
+    setup_unprivileged: bool = False,
+) -> "MDLNoveltyVerdict":
+    """Convenience path that DERIVES structural_tags and patch-locality from bytecode/trace
+    evidence, then runs the MDL gate. Nothing about the crowd-compression decision is
+    hand-fed except the verified irreducible-math certificates (which come from the solvers)."""
+    tags = StructuralTagDeriver.derive(evidence)
+    guards, collateral = StructuralTagDeriver.derive_patch_locality(evidence)
+    return gate.evaluate(
+        finding_id=finding_id,
+        description=description,
+        structural_tags=tags,
+        irreducible_math_proofs=irreducible_math_proofs,
+        k_irred=k_irred,
+        patch_locality_guards=guards,
+        patch_opens_collateral_break=collateral,
+        live_armed_instances=live_armed_instances,
+        setup_unprivileged=setup_unprivileged,
+    )

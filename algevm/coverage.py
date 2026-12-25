@@ -27,6 +27,8 @@ AXES: dict[str, str] = {
     "chain": "Was every chain with a deployment read?",
 }
 
+BUILTIN_AXES = frozenset(AXES)
+
 # Verdicts that report something was not found, not reachable, or not worth pursuing.
 NEGATIVE_VERDICTS = frozenset({
     "ACYCLIC_NO_CYCLES", "ALL_KILLED_STAGE0", "ARMING_UNDERSAMPLED", "BATTLE_TESTED_INDUCTIVE",
@@ -131,9 +133,9 @@ def coverage_violations(receipts: list[dict[str, Any]]) -> list[dict[str, Any]]:
             continue
         cov = payload.get("coverage")
         try:
-            # Read rows directly: a worker may have registered axes this process does not know.
+            # Only built-in axes are required: receipts cannot be resealed when an axis is registered later.
             rows = [_row(raw) for raw in cov["axes"]]
-            missing = (set(AXES) - {r.axis for r in rows}) | {r.axis for r in rows if not r.covered}
+            missing = (BUILTIN_AXES - {r.axis for r in rows}) | {r.axis for r in rows if not r.covered}
             ok = missing <= set(cov["unsampled_axes"]) and (not missing or cov["scope"] == UNDERSAMPLED)
         except (KeyError, TypeError, ValueError):
             ok = False
@@ -154,6 +156,7 @@ def undersampled_receipts(receipts: list[dict[str, Any]]) -> dict[str, list[str]
     for rec in receipts:
         cov = rec["payload"].get("coverage")
         if negative_verdicts(rec["payload"]) and isinstance(cov, dict):
-            for axis in cov.get("unsampled_axes") or []:
+            named = {row.get("axis") for row in cov.get("axes") or [] if isinstance(row, dict)}
+            for axis in [*(cov.get("unsampled_axes") or []), *(a for a in AXES if a not in named | BUILTIN_AXES)]:
                 out.setdefault(axis, []).append(rec["receipt_id"])
     return out

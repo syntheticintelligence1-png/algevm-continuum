@@ -57,6 +57,14 @@ def test_new_axis_applies_to_every_later_absence(monkeypatch):
     assert coverage_violations([sealed]) == []  # a gate that never registered it still accepts the row
 
 
+def test_axis_registered_later_leaves_old_receipts_valid_but_open(monkeypatch):
+    old = {"receipt_id": "old", "payload": attach({"status": "UNSAT_CERTIFIED", "coverage": [c.to_dict() for c in FULL]})}
+    monkeypatch.setattr(cov, "AXES", dict(AXES))
+    cov.register_axis("oracle_round", "Was every oracle round tried?")
+    assert coverage_violations([old]) == []
+    assert cov.undersampled_receipts([old]) == {"oracle_round": ["old"]}
+
+
 def test_ledger_scopes_negatives_including_nested_and_leaves_positives_alone(tmp_path):
     led = ReceiptLedger(tmp_path)
     neg = led.emit("shock_probe", {"probes": [{"status": "NO_TRIGGER_IN_TESTED_SHOCK"}]})

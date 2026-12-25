@@ -21,16 +21,19 @@ Core Principle (Spec Invariant #2):
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 import json
 import math
+import statistics
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import time
 import urllib.error
 import urllib.request
 
 import z3
+
+from algevm.coverage import AxisCoverage, describe
 
 
 # ============================================================================
@@ -62,6 +65,89 @@ class SetupStep:
         return self.caller_role.upper() in ("UNPRIVILEGED_EOA", "PERMISSIONLESS", "ANY_EOA") or self.is_autonomous_drift
 
 
+# Temporal arming classes — arming is a function of time/keeper cadence, not a single block.
+TEMPORAL_SNAPSHOT_ONLY = "SNAPSHOT_ONLY"          # only one block was read; no temporal evidence
+TEMPORAL_ARMED_NOW = "ARMED_NOW"                  # within an armed window at the observed block
+TEMPORAL_PERIODIC = "PERIODICALLY_ARMED"          # re-armed on a regular recurring cadence
+TEMPORAL_INTERMITTENT = "INTERMITTENT_OBSERVED"   # armed >=2 times historically, irregular or stopped
+TEMPORAL_ONE_SHOT = "ONE_SHOT_LATENT"             # armed exactly once historically
+TEMPORAL_NEVER_OBSERVED = "NEVER_OBSERVED_ARMED"  # never seen armed across the whole history window
+TEMPORAL_UNDERSAMPLED = "UNDERSAMPLED"            # arming is time-dependent but only one block sampled
+
+
+@dataclass
+class ArmingCadenceReport:
+    """Reconstructed temporal arming behaviour of ONE live instance from historical arming onsets
+    (e.g. `AuctionKicked` logs). The whole point: a seam armed only during a recurring keeper window
+    reads `currently_armed=False` at most blocks, yet is a live, repeatedly-armed threat."""
+    instance_id: str
+    onset_count: int
+    armed_now: bool
+    recurring: bool
+    period_s: float        # median inter-arrival of arming onsets (0 if < 2 onsets)
+    window_s: float        # how long each arming stays live (e.g. AUCTION_LENGTH)
+    duty_cycle: float      # fraction of wall-clock the instance is armed, window_s / period_s in [0,1]
+    temporal_class: str
+    note: str = ""
+    history_span_s: float = 0.0  # how much history was searched for onsets
+
+
+def reconstruct_arming_cadence(
+    instance_id: str,
+    arming_onset_timestamps: Sequence[int],
+    *,
+    armed_window_s: float,
+    now_ts: int,
+    min_onsets_for_recurring: int = 3,
+    max_period_cv: float = 0.5,
+    history_start_ts: Optional[int] = None,
+) -> ArmingCadenceReport:
+    """Turn a read-only history of arming onsets into a cadence verdict.
+
+    `arming_onset_timestamps` are the block timestamps at which the instance became armed
+    (mined read-only from historical logs). `armed_window_s` is how long each arming lasts
+    (for the Yearn auctions, `AUCTION_LENGTH`). A single block can never decide this; that is
+    exactly the blindspot this closes.
+    """
+    ts = sorted(int(t) for t in arming_onset_timestamps)
+    n = len(ts)
+    win = float(armed_window_s)
+    start = history_start_ts if history_start_ts is not None else (ts[0] if ts else int(now_ts))
+    span = float(max(0, int(now_ts) - int(start)))
+    if n == 0:
+        return ArmingCadenceReport(
+            instance_id, 0, False, False, 0.0, win, 0.0,
+            TEMPORAL_NEVER_OBSERVED, "no arming onset in history window", span,
+        )
+    last = ts[-1]
+    now = int(now_ts)
+    armed_now = (now >= last) and ((now - last) < win)
+    diffs = [ts[i + 1] - ts[i] for i in range(n - 1)]
+    period = float(statistics.median(diffs)) if diffs else 0.0
+    recurring = False
+    if len(diffs) >= (min_onsets_for_recurring - 1) and period > 0:
+        mean = sum(diffs) / len(diffs)
+        cv = (statistics.pstdev(diffs) / mean) if mean else 1e9
+        # A schedule that has missed two periods has stopped; old regularity is not live arming.
+        recurring = cv <= max_period_cv and (now - last) <= max(win, 2 * period)
+    duty = min(1.0, win / period) if period > 0 else (1.0 if armed_now else 0.0)
+    if armed_now:
+        tclass = TEMPORAL_ARMED_NOW
+    elif recurring:
+        tclass = TEMPORAL_PERIODIC
+    elif n >= 2:
+        tclass = TEMPORAL_INTERMITTENT
+    else:
+        tclass = TEMPORAL_ONE_SHOT
+    note = (
+        f"onsets={n} period_s={period:.0f} window_s={win:.0f} duty={duty:.3f} "
+        f"armed_now={armed_now} recurring={recurring}"
+    )
+    return ArmingCadenceReport(
+        instance_id, n, armed_now, recurring, period, win, duty, tclass, note, span,
+    )
+
+
 @dataclass
 class InstanceArmingStatus:
     instance_id: str
@@ -72,6 +158,11 @@ class InstanceArmingStatus:
     blocking_setup_roles: List[str] = field(default_factory=list)
     distance_to_armed: float = 0.0
     note: str = ""
+    temporal_class: str = TEMPORAL_SNAPSHOT_ONLY
+    arming_period_s: float = 0.0
+    arming_window_s: float = 0.0
+    arming_duty_cycle: float = 0.0
+    observed_arming_onsets: int = 0
 
 
 @dataclass
@@ -85,7 +176,12 @@ class Wall3ReachabilityReport:
     setup_path_unprivileged: bool
     privileged_setup_blockers: List[str]
     payable_live_eligible: bool
-    verdict: str  # "LIVE_ARMED_UNPRIVILEGED" | "DRIVABLE_UNPRIVILEGED" | "PRIVILEGED_SETUP_ONLY" | "ZERO_LIVE_ARMED_LATENT"
+    # "LIVE_ARMED_UNPRIVILEGED" | "PERIODICALLY_ARMED_CADENCE" | "DRIVABLE_UNPRIVILEGED"
+    # | "PRIVILEGED_SETUP_ONLY" | "ARMING_UNDERSAMPLED" | "ZERO_LIVE_ARMED_LATENT"
+    verdict: str
+    cadence_armed_instances: int = 0
+    undersampled_instances: int = 0
+    coverage: Dict[str, Any] = field(default_factory=describe)
     instance_breakdown: List[InstanceArmingStatus] = field(default_factory=list)
     diagnostics: str = ""
 
@@ -94,12 +190,15 @@ class Wall3ReachabilityReport:
             "finding_id": self.finding_id,
             "total_live_instances": self.total_live_instances,
             "currently_armed_instances": self.currently_armed_instances,
+            "cadence_armed_instances": self.cadence_armed_instances,
+            "undersampled_instances": self.undersampled_instances,
             "unprivileged_drivable_instances": self.unprivileged_drivable_instances,
             "total_armed_tvl_usd": round(self.total_armed_tvl_usd, 2),
             "setup_path_unprivileged": self.setup_path_unprivileged,
             "privileged_setup_blockers": list(self.privileged_setup_blockers),
             "payable_live_eligible": self.payable_live_eligible,
             "verdict": self.verdict,
+            "coverage": self.coverage,
             "diagnostics": self.diagnostics,
         }
 
@@ -137,11 +236,17 @@ class Wall3LiveReachabilityOracle:
         can_drive_unprivileged_fn: Optional[Callable[[Dict[str, Any]], bool]] = None,
         distance_to_armed_fn: Optional[Callable[[Dict[str, Any]], float]] = None,
         min_armed_tvl_usd: float = 1000.0,
+        arming_history: Optional[Dict[str, ArmingCadenceReport]] = None,
+        arming_is_time_dependent: bool = False,
+        coverage: Sequence[AxisCoverage] = (),
     ) -> Wall3ReachabilityReport:
         """
         Enumerate EVERY live deployed instance and verify BOTH:
           (a) whether >= 1 live instance is currently armed or unprivileged-drivable, AND
           (b) whether the state-setup path crosses any privileged/counterparty gate.
+
+        `coverage` declares how far each axis was varied. Unless every registered axis is
+        covered, finding nothing armed is `ARMING_UNDERSAMPLED`, not `ZERO_LIVE_ARMED_LATENT`.
         """
         priv_blockers = [
             f"{st.contract + '.' if st.contract else ''}{st.function_sig}[role={st.caller_role}]"
@@ -150,35 +255,70 @@ class Wall3LiveReachabilityOracle:
         ]
         setup_unpriv = len(priv_blockers) == 0
 
+        history = dict(arming_history or {})
+
         breakdown: List[InstanceArmingStatus] = []
         armed_count = 0
         drivable_count = 0
+        cadence_count = 0
+        undersampled_count = 0
         armed_tvl = 0.0
 
         for inst in instances:
-            armed_now = bool(is_armed_fn(inst.state))
+            snapshot_armed = bool(is_armed_fn(inst.state))
+            cad = history.get(inst.instance_id)
+
+            # Temporal arming is a function of time/keeper cadence, so a single-block read can
+            # neither confirm nor refute it. Prefer cadence history when present; otherwise, if
+            # the arming predicate is time-dependent and we only read one block, say so honestly
+            # instead of collapsing to a confident "latent/safe" verdict.
+            if cad is not None:
+                tclass = cad.temporal_class
+                # A log-inferred window is not observed state, so it still needs an open setup path.
+                armed_now = snapshot_armed or (cad.armed_now and setup_unpriv)
+                periodic = (not armed_now) and tclass == TEMPORAL_PERIODIC
+                undersampled = cad.history_span_s < 2 * cad.window_s
+            else:
+                armed_now = snapshot_armed
+                periodic = False
+                tclass = TEMPORAL_ARMED_NOW if armed_now else (
+                    TEMPORAL_UNDERSAMPLED
+                    if (arming_is_time_dependent and not armed_now)
+                    else TEMPORAL_SNAPSHOT_ONLY
+                )
+                undersampled = tclass == TEMPORAL_UNDERSAMPLED
+
             dist = 0.0 if armed_now else (
                 float(distance_to_armed_fn(inst.state)) if distance_to_armed_fn else 1.0
             )
+
+            drivable = False
             if armed_now:
                 armed_count += 1
                 armed_tvl += float(inst.tvl_usd)
-                drivable = True
                 note = "CURRENTLY_ARMED_LIVE"
+            elif periodic and setup_unpriv:
+                cadence_count += 1
+                armed_tvl += float(inst.tvl_usd)
+                note = f"PERIODICALLY_ARMED_CADENCE({cad.note})"
             else:
                 if can_drive_unprivileged_fn is not None and setup_unpriv:
                     drivable = bool(can_drive_unprivileged_fn(inst.state))
-                else:
-                    drivable = False
                 if drivable:
                     drivable_count += 1
                     armed_tvl += float(inst.tvl_usd)
                     note = "DRIVABLE_BY_UNPRIVILEGED_EOA"
                 elif not setup_unpriv:
                     note = f"BLOCKED_BY_PRIVILEGED_SETUP({', '.join(priv_blockers)})"
+                elif undersampled:
+                    undersampled_count += 1
+                    note = "ARMING_TIME_DEPENDENT_SINGLE_BLOCK_UNDERSAMPLED"
+                elif periodic:
+                    note = f"PERIODIC_BUT_PRIVILEGED_SETUP({cad.note})"
                 else:
                     note = "UNARMED_NOT_DRIVABLE"
 
+            counted = armed_now or drivable or (periodic and setup_unpriv)
             breakdown.append(
                 InstanceArmingStatus(
                     instance_id=inst.instance_id,
@@ -186,14 +326,36 @@ class Wall3LiveReachabilityOracle:
                     tvl_usd=float(inst.tvl_usd),
                     currently_armed=armed_now,
                     drivable_unprivileged=drivable,
-                    blocking_setup_roles=[] if (armed_now or drivable) else list(priv_blockers),
+                    blocking_setup_roles=[] if counted else list(priv_blockers),
                     distance_to_armed=dist,
                     note=note,
+                    temporal_class=tclass,
+                    arming_period_s=float(cad.period_s) if cad else 0.0,
+                    arming_window_s=float(cad.window_s) if cad else 0.0,
+                    arming_duty_cycle=float(cad.duty_cycle) if cad else 0.0,
+                    observed_arming_onsets=int(cad.onset_count) if cad else 0,
                 )
             )
 
+        rows = {c.axis: c for c in coverage}
+        if "instance" in rows:
+            rows["instance"] = replace(rows["instance"], sampled=len({i.address.lower() for i in instances}),
+                                       exhaustive=False)
+        # Time is measured from the histories supplied, unless the condition is declared static.
+        spans = [history[i.instance_id].history_span_s for i in instances if i.instance_id in history]
+        if history or arming_is_time_dependent:
+            full = bool(instances) and len(spans) == len(instances) and all(
+                history[i.instance_id].history_span_s >= 2 * history[i.instance_id].window_s for i in instances
+            )
+            rows["time"] = AxisCoverage("time", len(spans), exhaustive=full,
+                                        basis=f"onset history, shortest span {min(spans, default=0.0):.0f}s")
+        scope = describe(rows.values())
+
         if armed_count > 0 and armed_tvl >= min_armed_tvl_usd:
             verdict = "LIVE_ARMED_UNPRIVILEGED"
+            eligible = True
+        elif cadence_count > 0 and setup_unpriv and armed_tvl >= min_armed_tvl_usd:
+            verdict = "PERIODICALLY_ARMED_CADENCE"
             eligible = True
         elif drivable_count > 0 and setup_unpriv and armed_tvl >= min_armed_tvl_usd:
             verdict = "DRIVABLE_UNPRIVILEGED"
@@ -201,13 +363,18 @@ class Wall3LiveReachabilityOracle:
         elif not setup_unpriv:
             verdict = "PRIVILEGED_SETUP_ONLY"
             eligible = False
+        elif undersampled_count > 0 or scope["unsampled_axes"]:
+            verdict = "ARMING_UNDERSAMPLED"
+            eligible = False
         else:
             verdict = "ZERO_LIVE_ARMED_LATENT"
             eligible = False
 
         diag = (
             f"[{verdict}] enumerated={len(instances)} live instances: "
-            f"armed_now={armed_count}, drivable_unpriv={drivable_count}, "
+            f"armed_now={armed_count}, cadence_armed={cadence_count}, "
+            f"drivable_unpriv={drivable_count}, undersampled={undersampled_count}, "
+            f"unsampled_axes={scope['unsampled_axes']}, "
             f"armed_tvl=${armed_tvl:,.2f}, setup_unpriv={setup_unpriv}, "
             f"blockers={priv_blockers} -> payable_live_eligible={eligible}"
         )
@@ -221,6 +388,9 @@ class Wall3LiveReachabilityOracle:
             privileged_setup_blockers=priv_blockers,
             payable_live_eligible=eligible,
             verdict=verdict,
+            cadence_armed_instances=cadence_count,
+            undersampled_instances=undersampled_count,
+            coverage=scope,
             instance_breakdown=breakdown,
             diagnostics=diag,
         )
@@ -1020,3 +1190,94 @@ def enumerate_live_instances_via_logs(
             tvl_usd=tvl, state=state, metadata={"deploy_log_index": i},
         ))
     return instances
+
+
+def mine_arming_onsets_via_logs(
+    rpc_url: str,
+    instance_address: str,
+    arming_event_topic0: str,
+    *,
+    from_block: int = 0,
+    to_block: str = "latest",
+    max_logs: int = 100000,
+    max_block_span: Optional[int] = None,
+    timeout_s: float = 20.0,
+) -> List[int]:
+    """Read-only recover the block timestamps at which an instance became armed, from its
+    historical arming logs (e.g. `AuctionKicked`). This is what lets `reconstruct_arming_cadence`
+    decide a time-windowed arming that a single-block read can neither confirm nor refute.
+
+    Strictly Wall-1: `eth_getLogs` + `eth_getBlockByNumber`, zero writes, zero tx broadcast.
+    """
+    query = {"address": instance_address, "topics": [arming_event_topic0]}
+    if max_block_span is None:
+        ranges = [(hex(from_block) if isinstance(from_block, int) else from_block, to_block)]
+    else:
+        if max_block_span < 1:
+            raise ValueError("max_block_span must be at least 1")
+        start = _block_number(rpc_url, from_block, timeout_s)
+        end = _block_number(rpc_url, to_block, timeout_s)
+        ranges = (
+            (hex(lo), hex(min(lo + max_block_span - 1, end)))
+            for lo in range(start, end + 1, max_block_span)
+        )
+    logs: List[Dict[str, Any]] = []
+    for lo, hi in ranges:
+        logs.extend(_rpc(rpc_url, "eth_getLogs", [{**query, "fromBlock": lo, "toBlock": hi}], timeout_s) or [])
+        if len(logs) > max_logs:
+            raise RuntimeError(f"more than max_logs={max_logs} arming logs; raise the limit to enumerate all of them")
+
+    ts_by_block: Dict[int, int] = {}
+    onsets: List[int] = []
+    for log in logs:
+        bn = int(log["blockNumber"], 16)
+        if bn not in ts_by_block:
+            header = _rpc(rpc_url, "eth_getBlockByNumber", [hex(bn), False], timeout_s)
+            if not header:
+                raise RuntimeError(f"RPC returned no block for {bn}")
+            ts_by_block[bn] = int(header["timestamp"], 16)
+        onsets.append(ts_by_block[bn])
+    return sorted(onsets)
+
+
+def cadence_from_logs(
+    rpc_url: str,
+    instance_id: str,
+    instance_address: str,
+    arming_event_topic0: str,
+    *,
+    armed_window_s: float,
+    from_block: int = 0,
+    to_block: str = "latest",
+    now_ts: Optional[int] = None,
+    max_block_span: Optional[int] = None,
+    timeout_s: float = 20.0,
+    min_onsets_for_recurring: int = 3,
+    max_period_cv: float = 0.5,
+) -> ArmingCadenceReport:
+    """End-to-end read-only cadence reconstruction: mine arming onsets from logs, then classify."""
+    onsets = mine_arming_onsets_via_logs(
+        rpc_url, instance_address, arming_event_topic0,
+        from_block=from_block, to_block=to_block,
+        max_block_span=max_block_span, timeout_s=timeout_s,
+    )
+    if now_ts is None:
+        header = _rpc(rpc_url, "eth_getBlockByNumber", ["latest", False], timeout_s)
+        if not header:
+            raise RuntimeError("RPC returned no block for 'latest'")
+        now_ts = int(header["timestamp"], 16)
+    start = _block_number(rpc_url, from_block, timeout_s)
+    first = _rpc(rpc_url, "eth_getBlockByNumber", [hex(start), False], timeout_s)
+    if not first:
+        raise RuntimeError(f"RPC returned no block for {start}")
+    end = _rpc(rpc_url, "eth_getBlockByNumber", [hex(_block_number(rpc_url, to_block, timeout_s)), False], timeout_s)
+    if not end:
+        raise RuntimeError(f"RPC returned no block for {to_block!r}")
+    start_ts = int(first["timestamp"], 16)
+    rep = reconstruct_arming_cadence(
+        instance_id, onsets, armed_window_s=armed_window_s, now_ts=now_ts, history_start_ts=start_ts,
+        min_onsets_for_recurring=min_onsets_for_recurring, max_period_cv=max_period_cv,
+    )
+    # Logs were only read up to `to_block`, which may be well before now.
+    rep.history_span_s = float(max(0, int(end["timestamp"], 16) - start_ts))
+    return rep

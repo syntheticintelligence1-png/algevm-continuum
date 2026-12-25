@@ -34,6 +34,7 @@ Open the source after step 4 to understand names and intent. If source and bytec
 
 - **`UNKNOWN` or a timeout is not "safe".** Simplify the question, split it, or widen to another engine primitive.
 - **`UNSAT` covers only the narrow model you gave the solver — NEVER protocol cleanliness.** Declaring a seam or protocol `"clean"`, `"safe"`, `"bug-free"`, or `PROVED_SOUND` is **forbidden** (`V14_CLEANLINESS_CLAIM_FORBIDDEN`). Bounded `UNSAT` (`HYPOTHESIS_UNSAT_IN_MODEL`) is a symptom of a narrow conjecture, missing external dependency, or low depth — treat it as a search blindspot, immediately run `challenge_safe_assumption(!A)`, and pivot wider/deeper (cross-contract holonomy, real external deps, depth `k >= 3` compositions, read-only reentrancy, utilization shocks, Groebner/2-adic/spectral checks).
+- **"Not found" covers only what you sampled.** Every negative receipt lists each axis (time, instance, item, caller, market, ordering, chain) and names the ones nobody varied. While any axis is unsampled the absence is `UNDERSAMPLED`. Pick the unsampled axis most likely to change the answer and test it next. If the condition can vary in a way the list misses, add it with `register_axis`. Pass `coverage=[AxisCoverage(...)]` only for axes you really varied, and give the source of each count in `basis`.
 - **Never fabricate or inflate a weak lead either.** If your search budget genuinely exhausts without a verified break, close with `UNRESOLVED_SEARCH_BOUNDARY` and explicitly state the model bounds, unmodeled external contracts, un-lifted functions, and untested couplings where a bug could still live.
 - **If you are choosing a call to get a receipt, stop** and go back to step 3.
 
@@ -44,6 +45,7 @@ All of these must hold:
 - An unprivileged caller can trigger it. Admin, owner, keeper and counterparty-only setups do not count.
 - It replays exactly on the local EVM with real contract dependencies, not mocks.
 - A live instance meets the exploit condition. `ARMING_NOT_EVALUATED` means nobody has checked; nonzero storage is not evidence.
+- If arming is a function of time or a keeper cadence (a window that opens and closes), one block cannot decide it. A single cold read is `ARMING_UNDERSAMPLED`, never "latent" or clean. Mine the arming onsets from historical logs (`cadence_from_logs`) and report the recurring `PERIODICALLY_ARMED_CADENCE` with its period, window and duty cycle. A schedule that has since stopped does not count as live. Logs from one contract that serves several tokens are mixed together, so check each token's cadence separately.
 - The profit or loss is material after gas, fees and liquidity.
 - It is not just a known bug pattern with extra maths. Check `mdl_sentence` and prior audits.
 - You can explain the cause in plain words and name the smallest fix.
@@ -66,6 +68,9 @@ Run `python -m algevm gate --manifold <DIR>`. The V14 check blocks a run when:
 | `V14_CONJECTURE_REWRITTEN` | The statement, targets, prediction or kill condition changed after sealing |
 | `V14_FINDING_WITHOUT_CONJECTURE` | A payable witness is not cited by a conjecture posed before it |
 | `V14_CLEANLINESS_CLAIM_FORBIDDEN` | Any `PROVED_SOUND`, `CLEAN`, `SAFE`, or `fast_kill` receipt claiming no bugs |
+| `V14_UNSCOPED_ABSENCE` | A negative receipt does not state which axes it left unsampled |
 | `V14_LAZY_UNSAT_WITHOUT_PIVOT` | A worker exited with 0 breaches after bounded UNSAT without both `!A` challenge and a wider/deeper pivot conjecture |
+
+`undersampled_absences` in the gate output lists the axes still open. It does not block the run, but report them with your results.
 
 The gate checks order and links. It cannot tell whether your reasoning is good, so passing it is the minimum and not the goal. Never write a conjecture or receipt just to satisfy it.

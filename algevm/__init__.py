@@ -304,11 +304,15 @@ def __getattr__(name: str):
         "DeployedInstanceState",
         "SetupStep",
         "InstanceArmingStatus",
+        "ArmingCadenceReport",
+        "reconstruct_arming_cadence",
         "Wall3ReachabilityReport",
         "Wall3LiveReachabilityOracle",
         "GuardEvidence",
         "classify_caller_role_from_guards",
         "enumerate_live_instances_via_logs",
+        "mine_arming_onsets_via_logs",
+        "cadence_from_logs",
         "LiquidityPool",
         "LiquidityProfitReport",
         "LiveLiquidityOracle",
@@ -487,6 +491,9 @@ def __getattr__(name: str):
     if name in _mdl:
         from algevm import mdl_novelty
         return getattr(mdl_novelty, name)
+    if name in {"AxisCoverage", "register_axis"}:
+        from algevm import coverage
+        return getattr(coverage, name)
     if name in _w3:
         from algevm import wall3_oracle
         return getattr(wall3_oracle, name)

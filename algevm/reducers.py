@@ -558,6 +558,20 @@ class AmplificationResult:
     diagnostics: str = ""
 
 
+def _check_with_seeds(conds: list[z3.BoolRef], timeout_ms: int) -> tuple[z3.CheckSatResult, z3.ModelRef | None]:
+    """Nonlinear queries can hang on one seed and finish at once on another, so try several briefly first."""
+    short = max(1, timeout_ms // 10)
+    for seed, budget in [*((n, short) for n in range(6)), (0, timeout_ms)]:
+        s = z3.Solver()
+        s.set("timeout", budget)
+        s.set("random_seed", seed)
+        s.add(*conds)
+        res = s.check()
+        if res != z3.unknown:
+            return res, s.model() if res == z3.sat else None
+    return z3.unknown, None
+
+
 class RoundingAmplificationReducer:
     """Operator 1: Extracts rounding drift from bytecode-lifted roundtrips and runs exact
     n-step compounding / m-way Sybil-split amplification or certifies a formal dust bound."""
@@ -573,8 +587,10 @@ class RoundingAmplificationReducer:
         timeout_ms: int = 5000,
     ) -> dict[str, Any]:
         """Compose `entry_tx -> exit_tx` directly from compiled bytecode and solve for `out > in`.
-        `net_gain_bv(trace)` returns `(val_before, val_after)` as BV256 expressions."""
+        `net_gain_bv(trace)` returns `(val_before, val_after)` as BV256 expressions.
+        With `sat=False`, `undecided` counts traces the solver timed out on: those are not "no leak"."""
         traces = stitcher.compose_sequence([entry_tx, exit_tx])
+        undecided = 0
         for tr in traces:
             comp = BVToIntCompiler(wrap_arith=False)
             vb, va = net_gain_bv(tr)
@@ -584,17 +600,14 @@ class RoundingAmplificationReducer:
             if extra_premises is not None:
                 conds.extend(extra_premises(tr, comp))
             # Check vacuity first (premises + bytecode guards alone must be SAT)
-            sv = z3.Solver()
-            sv.set("timeout", timeout_ms)
-            sv.add(*conds)
-            if sv.check() != z3.sat:
+            feasible, _ = _check_with_seeds(conds, timeout_ms)
+            if feasible == z3.unsat:
                 continue
             # Now solve for strictly positive roundtrip extraction: ia > ib
-            s = z3.Solver()
-            s.set("timeout", timeout_ms)
-            s.add(*conds, ia > ib)
-            if s.check() == z3.sat:
-                m = s.model()
+            gain, m = _check_with_seeds([*conds, ia > ib], timeout_ms)
+            if gain == z3.unknown:
+                undecided += 1
+            if gain == z3.sat:
                 v_before = m.eval(ib, model_completion=True).as_long()
                 v_after = m.eval(ia, model_completion=True).as_long()
                 return {
@@ -607,7 +620,7 @@ class RoundingAmplificationReducer:
                     "delta": v_after - v_before,
                     "div_ops": sum((st.div_ops for st in tr.steps), []),
                 }
-        return {"sat": False, "traces_checked": len(traces)}
+        return {"sat": False, "traces_checked": len(traces), "undecided": undecided}
 
     @staticmethod
     def analyze_n_step_amplification(

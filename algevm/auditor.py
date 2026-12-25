@@ -121,6 +121,9 @@ class AuditBundle:
         ]
         if not self.findings:
             lines.append("_No unprivileged anomalies triggered in automated sweep._")
+        undecided = self.sweeps_executed.get("roundtrip_undecided", 0)
+        if undecided:
+            lines.append(f"_{undecided} roundtrip check(s) timed out, so they neither found nor ruled out a leak._")
         for f in self.findings:
             ver = "CONCRETE-VERIFIED" if f.concrete_verified else "SYMBOLIC-SIGNAL"
             lines.append(f"### [{f.severity}] {f.finding_id}: {f.category} (`{f.contract}.{f.signature}`) [{ver}]")
@@ -494,6 +497,8 @@ class SeamAuditor:
                             ),
                             timeout_ms=timeout_ms,
                         )
+                        if leak.get("undecided"):
+                            sweeps["roundtrip_undecided"] = sweeps.get("roundtrip_undecided", 0) + 1
                         if leak.get("sat") and leak["delta"] > 0:
                             from algevm.gates import extract_concrete_txs_from_model, replay_and_differential_check
                             verified = False

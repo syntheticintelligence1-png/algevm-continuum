@@ -414,7 +414,8 @@ def evaluate_v14_grounded_payability(
         w3_verdict = getattr(wall3_report, "verdict", "WALL3_BLOCKED")
         return PayabilityVerdict(
             passed=False,
-            classification=f"KILLED_WALL3_{w3_verdict}",
+            # Not looking is not a kill: hold the finding until the missing axes are sampled.
+            classification=f"{'HELD' if w3_verdict == 'ARMING_UNDERSAMPLED' else 'KILLED'}_WALL3_{w3_verdict}",
             gates=gates,
             attacker_net_delta=base_verdict.attacker_net_delta,
             victim_net_delta=base_verdict.victim_net_delta,

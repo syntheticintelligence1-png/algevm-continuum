@@ -134,6 +134,20 @@ def test_source_loaded_after_the_audit_reopens_it(tmp_path):
     assert gate(tmp_path)[0] == {"V14_KNOWN_ISSUE_UNRESOLVED"}
 
 
+@pytest.mark.parametrize("source", [PR, "another audit"])  # the source is reloaded, or a second one reuses the ID
+@pytest.mark.parametrize("outcome", ["DISTINCT", "DUPLICATE"])
+def test_ruling_covers_only_the_text_that_was_read(tmp_path, source, outcome):
+    add_source(tmp_path, PR, ISSUES[:1])
+    rid = witness(tmp_path)
+    check(tmp_path, rid, role="red_team_breaker", agent="c1", rulings={BOTH[0]: (outcome, "read it")})
+    assert gate(tmp_path)[0] == set()
+    add_source(tmp_path, source, [KnownIssue(BOTH[0], COMMITS[BOTH[1]], source)])
+    codes, dups = gate(tmp_path)
+    still_ruled = outcome == "DUPLICATE" and source != PR
+    assert codes == (set() if still_ruled else {"V14_KNOWN_ISSUE_UNRESOLVED"})
+    assert dups == ({rid: [BOTH[0]]} if still_ruled else {})
+
+
 def test_bad_rulings_are_rejected(tmp_path):
     add_source(tmp_path, PR, ISSUES)
     rid = witness(tmp_path)

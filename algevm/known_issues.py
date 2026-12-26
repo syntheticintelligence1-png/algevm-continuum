@@ -41,6 +41,10 @@ class KnownIssue:
     text: str
     source: str
 
+    @property
+    def sha256(self) -> str:
+        return hashlib.sha256(json.dumps(asdict(self), sort_keys=True).encode()).hexdigest()
+
 
 def _names(text: str) -> set[str]:
     return {n.lower() for n in _NAME.findall(text)}
@@ -72,6 +76,7 @@ def match(finding: str, issues: Iterable[KnownIssue]) -> list[dict[str, Any]]:
         if len(shared) >= MIN_SHARED_NAMES or wording >= MIN_WORDING_SIMILARITY:
             out.append({
                 "issue_id": issue.issue_id,
+                "issue_sha256": issue.sha256,
                 "source": issue.source,
                 "shared_names": shared,
                 "name_overlap": round(len(shared) / len(own_names), 3) if own_names else 0.0,
@@ -236,7 +241,9 @@ def audit(
             raise ValueError(f"{issue_id} did not match this finding")
         if outcome not in ("DUPLICATE", "DISTINCT") or not reason.strip():
             raise ValueError("a ruling is ('DUPLICATE' | 'DISTINCT', reason)")
-        ruled[issue_id] = {"outcome": outcome, "reason": reason}
+        # Pinned to the text that was read: an ID can recur in another source, or change on reload.
+        read = [m["issue_sha256"] for m in matches if m["issue_id"] == issue_id]
+        ruled[issue_id] = {"outcome": outcome, "reason": reason, "issue_sha256s": read}
     digest = json.dumps([asdict(i) for i in corpus["issues"]], sort_keys=True)
     return {
         "finding_id": finding_id,
@@ -282,24 +289,26 @@ def check_run(
             unchecked.append(fid)
             continue
         # Each audit is matched on its own: joining them would let a long one dilute the others.
-        matched = sorted({
-            m["issue_id"]
+        matched = {
+            m["issue_sha256"]
             for a in own
             for m in match(
                 finding_text(str(a["payload"].get("description", "")), a["payload"]["finding_receipt_ids"], valid),
                 corpus["issues"],
             )
-        })
+        }
         ruled: dict[str, set[str]] = {}
         for a in own:
             if a["role"] in roles and a["agent_id"] != f["agent_id"]:
-                for issue_id, ruling in (a["payload"].get("rulings") or {}).items():
-                    ruled.setdefault(issue_id, set()).add(ruling["outcome"])
-        dup = sorted(i for i, outcomes in ruled.items() if "DUPLICATE" in outcomes)
+                for ruling in (a["payload"].get("rulings") or {}).values():
+                    for sha in ruling.get("issue_sha256s") or []:
+                        ruled.setdefault(sha, set()).add(ruling["outcome"])
+        dup = {i.issue_id for i in corpus["issues"] if "DUPLICATE" in ruled.get(i.sha256, ())}
+        still_open = {i.issue_id for i in corpus["issues"] if i.sha256 in matched - set(ruled)}
         if dup:
-            duplicates[fid] = dup
-        elif any(i not in ruled for i in matched):
-            unresolved[fid] = [i for i in matched if i not in ruled]
+            duplicates[fid] = sorted(dup)
+        elif still_open:
+            unresolved[fid] = sorted(still_open)
     out = []
     if unchecked:
         out.append({

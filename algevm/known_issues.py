@@ -138,7 +138,9 @@ def parse_report(text: str, source: str) -> list[KnownIssue]:
     Leading Markdown and a `Finding ID:` label are allowed. IDs inside a sentence are cross
     references and stay in the issue that mentions them.
     """
-    header = re.compile(r"^[\s#*|>\-]*(?:(?i:finding\s+id)[\s:*|`]*)?[`*\[]*(" + _ISSUE_ID.pattern + ")", re.MULTILINE)
+    header = re.compile(
+        r"^[\s#*|>\-]*(?:finding\s+id[\s:*|`]*)?[`*\[]*(" + _ISSUE_ID.pattern + ")", re.IGNORECASE | re.MULTILINE
+    )
     heads = list(header.finditer(text))
     if not heads:
         raise ValueError(f"no issue IDs start a line in {source}; load it as JSON records instead")

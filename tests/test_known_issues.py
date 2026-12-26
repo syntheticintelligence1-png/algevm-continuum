@@ -190,7 +190,7 @@ def test_report_splits_on_headers_not_cross_references():
 
 @pytest.mark.parametrize("head", [
     "**Finding ID:** TOB-ACME-2", "**Finding ID**: `TOB-ACME-2`", "| Finding ID | TOB-ACME-2 |", "Finding ID\nTOB-ACME-2",
-    "### [TOB-ACME-2] Other bug", "- **TOB-ACME-2**",
+    "### [TOB-ACME-2] Other bug", "- **TOB-ACME-2**", "## tob-acme-2 Other bug",
 ])
 def test_report_accepts_formatted_labels(head):
     got = parse_report(f"# TOB-ACME-1 First\nbody\n{head}\nsecond body\n", "a.md")

@@ -112,6 +112,19 @@ def test_vague_description_cannot_hide_what_the_run_sealed(tmp_path):
     assert gate(tmp_path)[0] == {"V14_KNOWN_ISSUE_UNRESOLVED"}
 
 
+def test_gate_keeps_evidence_from_every_cited_receipt(tmp_path):
+    add_source(tmp_path, PR, ISSUES)
+    rid, other = witness(tmp_path), witness(tmp_path, note=FINDING)
+    valid, _ = load_and_verify_receipts(tmp_path)
+    led = ReceiptLedger(tmp_path, agent_id="m1")
+    led.emit("known_issue_audit", audit(
+        tmp_path, valid, finding_id="F", description="accounting bug", finding_receipt_ids=[rid, other]))
+    check(tmp_path, rid, description=UNRELATED * 50)
+    rep = verify_v9_receipt_gate(tmp_path, require_v14_steering=True)
+    reason = next(v["reason"] for v in rep.violations if v["code"] == "V14_KNOWN_ISSUE_UNRESOLVED")
+    assert rid in reason and other in reason
+
+
 def test_source_loaded_after_the_audit_reopens_it(tmp_path):
     add_source(tmp_path, "empty list", [])
     rid = witness(tmp_path)

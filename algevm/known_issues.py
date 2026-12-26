@@ -281,8 +281,15 @@ def check_run(
         if corpus is None or not own:
             unchecked.append(fid)
             continue
-        text = finding_text("\n".join(str(a["payload"].get("description", "")) for a in own), [fid], valid)
-        matched = [m["issue_id"] for m in match(text, corpus["issues"])]
+        # Each audit is matched on its own: joining them would let a long one dilute the others.
+        matched = sorted({
+            m["issue_id"]
+            for a in own
+            for m in match(
+                finding_text(str(a["payload"].get("description", "")), a["payload"]["finding_receipt_ids"], valid),
+                corpus["issues"],
+            )
+        })
         ruled: dict[str, set[str]] = {}
         for a in own:
             if a["role"] in roles and a["agent_id"] != f["agent_id"]:

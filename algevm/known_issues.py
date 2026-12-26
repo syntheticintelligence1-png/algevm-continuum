@@ -138,12 +138,15 @@ def parse_report(text: str, source: str) -> list[KnownIssue]:
     """Split audit text into issues at each line that begins with an ID such as `TOB-ACME-7`.
 
     Leading Markdown and a `Finding ID:` label are allowed. IDs inside a sentence are cross
-    references and stay in the issue that mentions them.
+    references and stay in the issue that mentions them. A lowercase ID counts only if the report
+    also uses its prefix in uppercase, so `proof-of-concept-1.py` does not start an issue.
     """
     header = re.compile(
         r"^[\s#*|>\-]*(?:finding\s+id[\s:*|`]*)?[`*\[]*(" + _ISSUE_ID.pattern + ")", re.IGNORECASE | re.MULTILINE
     )
-    heads = list(header.finditer(text))
+    found = list(header.finditer(text))
+    prefixes = {h.group(1).rpartition("-")[0] for h in found if h.group(1).isupper()}
+    heads = [h for h in found if h.group(1).upper().rpartition("-")[0] in prefixes]
     if not heads:
         raise ValueError(f"no issue IDs start a line in {source}; load it as JSON records instead")
     by_id: dict[str, str] = {}

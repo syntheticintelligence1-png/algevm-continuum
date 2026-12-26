@@ -202,6 +202,12 @@ def test_report_accepts_formatted_labels(head):
     assert [i.issue_id for i in got] == ["TOB-ACME-1", "TOB-ACME-2"]
 
 
+def test_numbered_file_name_does_not_start_an_issue():
+    got = parse_report("# TOB-ACME-1 First\n- proof-of-concept-1.py\nrest of the finding\n", "a.md")
+    assert [i.issue_id for i in got] == ["TOB-ACME-1"]
+    assert "rest of the finding" in got[0].text
+
+
 def test_cli_loads_sources_and_replaces_reloads(tmp_path):
     src = tmp_path / "issues.json"
     src.write_text(json.dumps([{"issue_id": "A-1", "text": "x"}]))

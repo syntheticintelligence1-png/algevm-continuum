@@ -62,6 +62,7 @@ VALID_RECEIPT_KINDS = {
     "spec_diff_oracle",
     "parametric_arming",
     "novelty_audit",
+    "known_issue_audit",
     # Continuum V14.2 Wave-2 Compositional Self-Play Receipts
     "patch_self_play",
     "wave2_composition",
@@ -197,6 +198,7 @@ class V9GateReport:
     violations: list[dict[str, Any]] = field(default_factory=list)
     summary: str = ""
     undersampled_absences: dict[str, list[str]] = field(default_factory=dict)  # axis -> receipt ids
+    known_duplicates: dict[str, list[str]] = field(default_factory=dict)  # finding receipt -> published issue ids
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -210,6 +212,7 @@ class V9GateReport:
             "violations": list(self.violations),
             "summary": self.summary,
             "undersampled_absences": {k: list(v) for k, v in self.undersampled_absences.items()},
+            "known_duplicates": {k: list(v) for k, v in self.known_duplicates.items()},
         }
 
 
@@ -751,10 +754,15 @@ def verify_v9_receipt_gate(
                 }
             )
 
+    known_duplicates: dict[str, list[str]] = {}
     if require_v14_steering or require_wave2_selfplay:
         from algevm.steering import steering_violations
 
+        from algevm.known_issues import check_run
+
         violations.extend(steering_violations(valid, require_wave2_selfplay=require_wave2_selfplay))
+        unchecked, known_duplicates = check_run(manifold_dir, valid, CERTIFIER_ROLES)
+        violations.extend(unchecked)
         violations.extend(coverage_violations(valid))
 
     passed = len(violations) == 0
@@ -773,4 +781,5 @@ def verify_v9_receipt_gate(
         violations=violations,
         summary=summary,
         undersampled_absences=undersampled_receipts(valid),
+        known_duplicates=known_duplicates,
     )

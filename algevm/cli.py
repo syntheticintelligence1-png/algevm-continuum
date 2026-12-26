@@ -201,6 +201,24 @@ def cmd_gate(args: argparse.Namespace) -> int:
     return 0 if rep.passed else 2
 
 
+def cmd_known_issues(args: argparse.Namespace) -> int:
+    from algevm.known_issues import KnownIssue, add_source, fetch_github, load_corpus, parse_report
+
+    for url in args.github:
+        add_source(args.manifold, url, fetch_github(url))
+    for name in args.report:
+        add_source(args.manifold, name, parse_report(pathlib.Path(name).read_text(encoding="utf-8"), name))
+    for name in args.json:
+        rows = json.loads(pathlib.Path(name).read_text(encoding="utf-8"))
+        add_source(args.manifold, name, [KnownIssue(str(r["issue_id"]), str(r["text"]), name) for r in rows])
+    corpus = load_corpus(args.manifold)
+    if corpus is None:
+        print("No sources loaded. Pass --github, --report or --json.", file=sys.stderr)
+        return 2
+    print(json.dumps({"sources": corpus["sources"], "issues": [i.issue_id for i in corpus["issues"]]}, indent=2))
+    return 0
+
+
 def cmd_wave2_targets(args: argparse.Namespace) -> int:
     from algevm.wave2_selfplay import CompositionalSelfPlayEngine
 
@@ -281,6 +299,13 @@ def build_parser() -> argparse.ArgumentParser:
     sg.add_argument("--manifold", required=True)
     sg.add_argument("--require-wave2", action="store_true", help="Also enforce V14.2 Wave-2 self-play receipt gate")
     sg.set_defaults(func=cmd_gate)
+
+    ski = sub.add_parser("known-issues", help="Load published audits and known issues that findings are compared with")
+    ski.add_argument("--manifold", required=True)
+    ski.add_argument("--github", action="append", default=[], metavar="URL", help="Public issue or PR; commits tagged with issue IDs are split")
+    ski.add_argument("--report", action="append", default=[], metavar="FILE", help="Audit report as text; a line starting with an ID starts an issue")
+    ski.add_argument("--json", action="append", default=[], metavar="FILE", help="List of {issue_id, text}; an empty list records a source with no issues")
+    ski.set_defaults(func=cmd_known_issues)
 
     sw2 = sub.add_parser("wave2-targets", help="Deterministically mine Wave-2 patch-self-play & compositional escalation targets from Wave-1 receipts/blackboard")
     sw2.add_argument("--manifold", required=True)

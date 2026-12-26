@@ -11,8 +11,9 @@ from algevm.calibration_ledger import CalibrationLedger
 from algevm.cli import main as cli_main
 from algevm.compounding import CandidatePatch
 from algevm.coverage import AxisCoverage
+from algevm.known_issues import add_source, audit
 from algevm.mdl_novelty import MDLNoveltyGate, TopologyEvidence
-from algevm.receipts import ReceiptLedger, verify_v9_receipt_gate
+from algevm.receipts import ReceiptLedger, load_and_verify_receipts, verify_v9_receipt_gate
 from algevm.socratic import ConservationSpec, SocraticDialecticLedger
 from algevm.wave2_selfplay import BypassProbe, CompositionalSelfPlayEngine
 
@@ -168,7 +169,12 @@ def test_dual_axis_topology_moat_vs_math_moat_and_selfplay_upgrade(tmp_path):
     assert v_dual.math_moat_tier == "TRUE_MATH_MOAT"
     assert v_dual.topology_moat_tier == "HIGH_TOPOLOGY_MOAT"
     assert v_dual.moat_profile == "DUAL_MOAT"
-    led.emit("novelty_audit", v_dual.to_dict())
+    nov = led.emit("novelty_audit", v_dual.to_dict())["receipt_id"]
+    add_source(tmp_path, "no published audits", [])
+    led.emit("known_issue_audit", audit(
+        tmp_path, load_and_verify_receipts(tmp_path)[0], finding_id="CLONE-CHAIN-01",
+        description="Three-contract refill before reset", finding_receipt_ids=[nov],
+    ))
 
     gate_rep = verify_v9_receipt_gate(tmp_path, require_v14_steering=True, require_wave2_selfplay=True)
     v14_codes = {v["code"] for v in gate_rep.violations if v["code"].startswith("V14_")}

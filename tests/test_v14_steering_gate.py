@@ -1,6 +1,7 @@
 import pytest
 
-from algevm.receipts import ReceiptLedger, verify_v9_receipt_gate
+from algevm.known_issues import add_source, audit
+from algevm.receipts import ReceiptLedger, load_and_verify_receipts, verify_v9_receipt_gate
 from algevm.socratic import ConservationSpec, SocraticDialecticLedger
 
 ENGINE = [["Vault.deposit(uint256)"], ["Vault.redeem(uint256)", "Fee.settle()"]]
@@ -30,6 +31,10 @@ def run(
         ids.append(led.emit("cegar", {"status": "BYTECODE_FAITHFUL"})["receipt_id"])
     if witness:
         w = led.emit("self_verify", {"status": "SELF_VERIFIED_PAYABLE", "payability_passed": True})["receipt_id"]
+        add_source(tmp_path, "no published audits", [])
+        led.emit("known_issue_audit", audit(
+            tmp_path, load_and_verify_receipts(tmp_path)[0], finding_id="F", description="d", finding_receipt_ids=[w],
+        ))
         if witness == "cited":
             ids.append(w)
     if rewrite:

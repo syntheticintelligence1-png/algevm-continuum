@@ -48,6 +48,7 @@ All of these must hold:
 - If arming is a function of time or a keeper cadence (a window that opens and closes), one block cannot decide it. A single cold read is `ARMING_UNDERSAMPLED`, never "latent" or clean. Mine the arming onsets from historical logs (`cadence_from_logs`) and report the recurring `PERIODICALLY_ARMED_CADENCE` with its period, window and duty cycle. A schedule that has since stopped does not count as live. Logs from one contract that serves several tokens are mixed together, so check each token's cadence separately.
 - The profit or loss is material after gas, fees and liquidity.
 - It is not just a known bug pattern with extra maths. Check `mdl_sentence` and prior audits, and score novelty with `evaluate_mdl_from_receipts(...)` so claimed math components are backed by real SHA-256 solver receipts and `TopologyMoat` (off-repo/live-clone discovery) stays separate from `MathMoat` (incompressible algebraic proof).
+- Nobody has published it. Before the audit, load every prior audit, fix PR and known-issues list with `python -m algevm known-issues`. Then call `audit_known_issues(...)` on each finding. A match means a certifier who did not produce the finding must read both and rule it `DUPLICATE` or `DISTINCT` with a reason. Same stuck funds through a new entry path is usually a duplicate. No match covers only the sources you loaded, so name them and never call the finding new on that basis alone.
 - You can explain the cause in plain words and name the smallest fix — and test that fix against sibling bypasses and secondary invariants with `run_patch_bypass_self_play(...)`.
 
 ## Wave-2 compositional self-play
@@ -79,8 +80,12 @@ Run `python -m algevm gate --manifold <DIR>`. The V14 check blocks a run when:
 | `V14_UNSCOPED_ABSENCE` | A negative receipt does not state which axes it left unsampled |
 | `V14_LAZY_UNSAT_WITHOUT_PIVOT` | A worker exited with 0 breaches after bounded UNSAT without both `!A` challenge and a wider/deeper pivot conjecture |
 | `V14_UNBACKED_MDL_MATH_CLAIM` | A `novelty_audit` receipt claimed `MOAT_UNIQUE` without verified SHA-256 solver receipts backing every claimed math component |
+| `V14_KNOWN_ISSUES_NOT_CHECKED` | A payable witness or `MOAT_UNIQUE` claim was never compared with published audits |
+| `V14_KNOWN_ISSUE_UNRESOLVED` | A finding matches a published issue and no independent certifier has ruled on it |
 | `V14_WAVE2_SELFPLAY_MISSING` | `--require-wave2` was set but no verified `patch_self_play` or `wave2_composition` receipt exists on disk |
 
 `undersampled_absences` in the gate output lists the axes still open. It does not block the run, but report them with your results.
+
+`known_duplicates` lists findings a certifier ruled to be published already. They do not block the run, but never report them as findings.
 
 The gate checks order and links. It cannot tell whether your reasoning is good, so passing it is the minimum and not the goal. Never write a conjecture or receipt just to satisfy it.

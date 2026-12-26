@@ -1577,3 +1577,28 @@ class NeuroSymbolicSession:
         )
         self._emit_receipt("novelty_audit", verdict.to_dict())
         return verdict
+
+    def audit_known_issues(
+        self,
+        *,
+        finding_id: str,
+        description: str,
+        finding_receipt_ids: list[str] | tuple[str, ...],
+        rulings: dict[str, tuple[str, str]] | None = None,
+    ) -> dict[str, Any]:
+        """Compare a finding with the run's published-audit corpus and seal `known_issue_audit`.
+
+        `rulings` maps a matched issue ID to `("DUPLICATE" | "DISTINCT", reason)`. The gate accepts
+        rulings only from a certifier who did not produce the finding."""
+        from algevm.known_issues import audit
+        from algevm.receipts import load_and_verify_receipts
+
+        if self.ledger is None:
+            raise ValueError("audit_known_issues needs a session with a manifold_dir")
+        valid, _ = load_and_verify_receipts(self.ledger.manifold_dir)
+        payload = audit(
+            self.ledger.manifold_dir, valid, finding_id=finding_id, description=description,
+            finding_receipt_ids=finding_receipt_ids, rulings=rulings,
+        )
+        self._emit_receipt("known_issue_audit", payload)
+        return payload

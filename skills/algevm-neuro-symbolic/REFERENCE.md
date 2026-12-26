@@ -134,6 +134,14 @@ with AnvilRevmBackend() as revm:          # Real Rust revm (Prague/Cancun + all 
         evidence_receipt_ids=[sp.receipt_id],
         topology=TopologyEvidence(external_unscoped_contracts=2, live_clones_enumerated=22, live_storage_or_cadence_required=True),
     )  # separates `math_moat_tier` from `topology_moat_tier` (`DUAL_MOAT` | `TRUE_MATH_MOAT` | `TOPOLOGY_MOAT_ONLY` | `CROWD_COMPRESSIBLE_HIGH_DUP_RISK`)
+    # 8. Published-audit check. Load sources first:
+    #   python -m algevm known-issues --manifold <DIR> --github <issue or PR URL> --report audit.txt --json issues.json
+    ki = sess.audit_known_issues(finding_id="F-01", description="...", finding_receipt_ids=[witness_id, novelty_id])
+    # Certifier session (another agent) rules on each id in ki["matches"]:
+    certifier.audit_known_issues(
+        finding_id="F-01", description="...", finding_receipt_ids=[witness_id, novelty_id],
+        rulings={"TOB-ACME-7": ("DUPLICATE", "same stuck request, same revert")},
+    )
     # Cleanliness / fast-kill claims are FORBIDDEN (`V14_CLEANLINESS_CLAIM_FORBIDDEN`):
     # on bounded UNSAT record `HYPOTHESIS_UNSAT_IN_MODEL`, run `challenge_safe_assumption(!A)`, and pivot!
 ```

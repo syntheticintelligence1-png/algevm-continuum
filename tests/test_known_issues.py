@@ -42,13 +42,13 @@ def ids(rows):
 
 
 def test_finds_the_published_issue_the_report_missed():
-    assert ids(match(FINDING, ISSUES)) == ["TOB-TBTCACEXT-60", "TOB-TBTCACEXT-37"]
-    assert ids(match(IN_OTHER_WORDS, ISSUES)) == ["TOB-TBTCACEXT-60"]
-    assert match(UNRELATED, ISSUES) == []
+    assert ids(match([FINDING], ISSUES)) == ["TOB-TBTCACEXT-60", "TOB-TBTCACEXT-37"]
+    assert ids(match([IN_OTHER_WORDS], ISSUES)) == ["TOB-TBTCACEXT-60"]
+    assert match([UNRELATED], ISSUES) == []
 
 
 def test_naming_an_issue_does_not_exempt_it_from_matching():
-    assert "TOB-TBTCACEXT-60" in ids(match(IN_OTHER_WORDS + " Disjoint from TOB-TBTCACEXT-60.", ISSUES))
+    assert "TOB-TBTCACEXT-60" in ids(match([IN_OTHER_WORDS + " Disjoint from TOB-TBTCACEXT-60."], ISSUES))
 
 
 def witness(tmp_path, kind="self_verify", agent="m1", **extra):
@@ -123,6 +123,18 @@ def test_gate_keeps_evidence_from_every_cited_receipt(tmp_path):
     rep = verify_v9_receipt_gate(tmp_path, require_v14_steering=True)
     reason = next(v["reason"] for v in rep.violations if v["code"] == "V14_KNOWN_ISSUE_UNRESOLVED")
     assert rid in reason and other in reason
+
+
+def test_long_receipt_cannot_drown_out_a_wording_match(tmp_path):
+    add_source(tmp_path, PR, ISSUES)
+    padding = " ".join(f"{a}{b}{c}{d}word" for a in "bcdf" for b in "aeio" for c in "klmn" for d in "prst")
+    rid, novelty = witness(tmp_path, note=IN_OTHER_WORDS), witness(tmp_path, "novelty_audit", note=padding)
+    assert match(["\n".join([IN_OTHER_WORDS, padding])], ISSUES) == []
+    valid, _ = load_and_verify_receipts(tmp_path)
+    payload = audit(tmp_path, valid, finding_id="F", description="accounting bug", finding_receipt_ids=[rid, novelty])
+    assert ids(payload["matches"]) == ["TOB-TBTCACEXT-60"]
+    ReceiptLedger(tmp_path, agent_id="m1").emit("known_issue_audit", payload)
+    assert gate(tmp_path)[0] == {"V14_KNOWN_ISSUE_UNRESOLVED"}
 
 
 def test_source_loaded_after_the_audit_reopens_it(tmp_path):

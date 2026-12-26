@@ -55,8 +55,13 @@ def _words(text: str) -> Counter[str]:
     return Counter(w[:6] for w in _WORD.findall(split))
 
 
-def match(finding: str, issues: Iterable[KnownIssue]) -> list[dict[str, Any]]:
-    """Issues a reviewer must compare with `finding`, closest first."""
+def match(evidence: Iterable[str], issues: Iterable[KnownIssue]) -> list[dict[str, Any]]:
+    """Issues a reviewer must compare with a finding, closest first.
+
+    Names are pooled over all the evidence. Wording is scored per piece and the best one counts,
+    so adding unrelated text cannot dilute a match.
+    """
+    evidence = list(evidence)
     issues = list(issues)
     names = [_names(i.text) for i in issues]
     words = [_words(i.text) for i in issues]
@@ -65,14 +70,17 @@ def match(finding: str, issues: Iterable[KnownIssue]) -> list[dict[str, Any]]:
     def vector(doc: Counter[str]) -> dict[str, float]:
         return {w: (1 + math.log(c)) * math.log(1 + (len(issues) + 1) / (df[w] + 1)) for w, c in doc.items()}
 
-    target_names, target = _names(finding), vector(_words(finding))
-    target_norm = math.sqrt(sum(v * v for v in target.values()))
+    def cosine(a: dict[str, float], b: dict[str, float]) -> float:
+        norm = math.sqrt(sum(v * v for v in a.values()) * sum(v * v for v in b.values()))
+        return sum(v * b.get(w, 0.0) for w, v in a.items()) / norm if norm else 0.0
+
+    target_names = _names("\n".join(evidence))
+    targets = [vector(_words(text)) for text in evidence]
     out = []
     for issue, own_names, own_words in zip(issues, names, words):
         shared = sorted(own_names & target_names)
         vec = vector(own_words)
-        norm = target_norm * math.sqrt(sum(v * v for v in vec.values()))
-        wording = sum(v * target.get(w, 0.0) for w, v in vec.items()) / norm if norm else 0.0
+        wording = max((cosine(vec, t) for t in targets), default=0.0)
         if len(shared) >= MIN_SHARED_NAMES or wording >= MIN_WORDING_SIMILARITY:
             out.append({
                 "issue_id": issue.issue_id,
@@ -195,7 +203,9 @@ def _strings(node: Any) -> Iterable[str]:
             yield from _strings(v)
 
 
-def finding_text(description: str, receipt_ids: Iterable[str], receipts: Iterable[Mapping[str, Any]]) -> str:
+def finding_evidence(
+    description: str, receipt_ids: Iterable[str], receipts: Iterable[Mapping[str, Any]]
+) -> list[str]:
     """The description plus what the run already sealed about the finding.
 
     A vague description would hide a match, so the cited receipts and the conjectures that led to
@@ -205,10 +215,10 @@ def finding_text(description: str, receipt_ids: Iterable[str], receipts: Iterabl
     for r in receipts:
         p = r["payload"]
         if r["receipt_id"] in ids:
-            parts.extend(_strings(p))
+            parts.append("\n".join(_strings(p)))
         elif r["kind"] == "socratic" and ids & set(p.get("algevm_receipt_ids") or []):
-            parts.extend(s for f in ("statement", "targets", "prediction") for s in _strings(p.get(f)))
-    return "\n".join(parts)
+            parts.append("\n".join(s for f in ("statement", "targets", "prediction") for s in _strings(p.get(f))))
+    return parts
 
 
 def audit(
@@ -234,7 +244,7 @@ def audit(
     unknown = set(ids) - {r["receipt_id"] for r in receipts}
     if unknown:
         raise ValueError(f"unknown finding receipts {sorted(unknown)}")
-    matches = match(finding_text(description, ids, receipts), corpus["issues"])
+    matches = match(finding_evidence(description, ids, receipts), corpus["issues"])
     ruled = {}
     for issue_id, (outcome, reason) in (rulings or {}).items():
         if issue_id not in {m["issue_id"] for m in matches}:
@@ -288,12 +298,11 @@ def check_run(
         if corpus is None or not own:
             unchecked.append(fid)
             continue
-        # Each audit is matched on its own: joining them would let a long one dilute the others.
         matched = {
             m["issue_sha256"]
             for a in own
             for m in match(
-                finding_text(str(a["payload"].get("description", "")), a["payload"]["finding_receipt_ids"], valid),
+                finding_evidence(str(a["payload"].get("description", "")), a["payload"]["finding_receipt_ids"], valid),
                 corpus["issues"],
             )
         }

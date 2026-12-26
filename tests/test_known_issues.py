@@ -47,6 +47,11 @@ def test_finds_the_published_issue_the_report_missed():
     assert match([UNRELATED], ISSUES) == []
 
 
+def test_wording_split_over_several_pieces_adds_up():
+    pieces = [w for w in COMMITS["TOB-TBTCACEXT-60"].split() if w.islower() and match([w], ISSUES) == []]
+    assert ids(match(pieces, ISSUES)) == ["TOB-TBTCACEXT-60"]
+
+
 def test_naming_an_issue_does_not_exempt_it_from_matching():
     assert "TOB-TBTCACEXT-60" in ids(match([IN_OTHER_WORDS + " Disjoint from TOB-TBTCACEXT-60."], ISSUES))
 

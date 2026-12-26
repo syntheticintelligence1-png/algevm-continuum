@@ -58,8 +58,9 @@ def _words(text: str) -> Counter[str]:
 def match(evidence: Iterable[str], issues: Iterable[KnownIssue]) -> list[dict[str, Any]]:
     """Issues a reviewer must compare with a finding, closest first.
 
-    Names are pooled over all the evidence. Wording is scored per piece and the best one counts,
-    so adding unrelated text cannot dilute a match.
+    Names are pooled over all the evidence. Wording is scored for each piece and for all of them
+    together, and the best score counts: unrelated text cannot dilute a match, and a description
+    split over several pieces still adds up.
     """
     evidence = list(evidence)
     issues = list(issues)
@@ -74,8 +75,9 @@ def match(evidence: Iterable[str], issues: Iterable[KnownIssue]) -> list[dict[st
         norm = math.sqrt(sum(v * v for v in a.values()) * sum(v * v for v in b.values()))
         return sum(v * b.get(w, 0.0) for w, v in a.items()) / norm if norm else 0.0
 
-    target_names = _names("\n".join(evidence))
-    targets = [vector(_words(text)) for text in evidence]
+    combined = "\n".join(evidence)
+    target_names = _names(combined)
+    targets = [vector(_words(text)) for text in [*evidence, combined]]
     out = []
     for issue, own_names, own_words in zip(issues, names, words):
         shared = sorted(own_names & target_names)

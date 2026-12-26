@@ -176,6 +176,15 @@ def test_report_splits_on_headers_not_cross_references():
         parse_report("no ids here", "b.txt")
 
 
+@pytest.mark.parametrize("head", [
+    "**Finding ID:** TOB-ACME-2", "**Finding ID**: `TOB-ACME-2`", "| Finding ID | TOB-ACME-2 |", "Finding ID\nTOB-ACME-2",
+    "### [TOB-ACME-2] Other bug", "- **TOB-ACME-2**",
+])
+def test_report_accepts_formatted_labels(head):
+    got = parse_report(f"# TOB-ACME-1 First\nbody\n{head}\nsecond body\n", "a.md")
+    assert [i.issue_id for i in got] == ["TOB-ACME-1", "TOB-ACME-2"]
+
+
 def test_cli_loads_sources_and_replaces_reloads(tmp_path):
     src = tmp_path / "issues.json"
     src.write_text(json.dumps([{"issue_id": "A-1", "text": "x"}]))

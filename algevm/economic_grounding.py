@@ -46,6 +46,8 @@ class EconomicGrounding:
     arming_seconds: int = 0
     live_horizon_seconds: int = DEFAULT_LIVE_HORIZON_SECONDS
     reported_live: bool = True
+    reported_severity: str = ""
+    severity_floor_units: int = 0
     tolerance_bps: int = DEFAULT_TOLERANCE_BPS
     notes: str = ""
 
@@ -125,6 +127,15 @@ def grounding_violations(
             "V14_LOSS_EXCEEDS_DEFICIT",
             f"{fid} claims {claimed} {unit} at risk, but the proven conservation deficit is {int(deficit)} {unit}. "
             "Backed balances are not at risk.",
+        ))
+
+    floor = int(grounding.get("severity_floor_units", 0))
+    if floor and claimed < floor:
+        out.append((
+            "V14_LOSS_BELOW_REPORTED_SEVERITY",
+            f"{fid} is reported {grounding.get('reported_severity') or 'at this severity'} but its grounded loss "
+            f"{claimed} {unit} is below that severity's floor of {floor} {unit}. Recalibrate the severity to the "
+            "grounded loss.",
         ))
 
     arming = int(grounding.get("arming_seconds", 0))

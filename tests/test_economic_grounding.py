@@ -92,6 +92,42 @@ def test_ordinary_pipeline_witness_with_measured_loss_is_not_blocked(tmp_path):
     assert codes(tmp_path) == set()
 
 
+
+def measured_composition(tmp_path, *, agent="hunter", attacker=0, victim=0):
+    """A k-step composition receipt whose deltas were read from the concrete replay."""
+    return ReceiptLedger(tmp_path, agent_id=agent).emit(
+        "composition",
+        {
+            "probe_name": "kstep", "status": "WITNESS_VERIFIED", "payability_passed": True,
+            "symbolic_concrete_exact": True, "pnl_measured_from_replay": True,
+            "attacker_net_delta": attacker, "victim_net_delta": victim,
+        },
+    )["receipt_id"]
+
+
+def test_measured_composition_grounds_its_loss(tmp_path):
+    # Finding 2: a payable k-step composition carries measured deltas, so it is not blocked and can be
+    # the replay an explicit grounding points at.
+    cid = measured_composition(tmp_path, victim=-5000)
+    assert measured_loss({"kind": "composition", "payload": {
+        "symbolic_concrete_exact": True, "pnl_measured_from_replay": True, "victim_net_delta": -5000}}) == 5000
+    assert codes(tmp_path) == set()
+
+
+def test_grounding_can_point_at_a_measured_composition(tmp_path):
+    cid = measured_composition(tmp_path, victim=-28)
+    ground(tmp_path, cid, finding_receipt_ids=[cid], claimed_loss=28, replay_receipt_id=cid, conservation_deficit=28)
+    assert codes(tmp_path) == set()
+
+
+def test_grounded_loss_below_reported_severity_is_flagged(tmp_path):
+    # Finding 3: a loss grounded far below the severity it was reported at must be recalibrated.
+    fid = payable(tmp_path, victim=-28)
+    ground(tmp_path, fid, claimed_loss=28, conservation_deficit=28,
+           reported_severity="high", severity_floor_units=5000)
+    assert "V14_LOSS_BELOW_REPORTED_SEVERITY" in codes(tmp_path)
+
+
 def test_source_must_be_known():
     with pytest.raises(ValueError):
         EconomicGrounding(finding_id="C3", finding_receipt_ids=["r"], claimed_loss=1, unit="MYT", source="VIBES")

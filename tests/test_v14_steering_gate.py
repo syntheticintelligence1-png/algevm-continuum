@@ -30,7 +30,7 @@ def run(
     if evidence_after:
         ids.append(led.emit("cegar", {"status": "BYTECODE_FAITHFUL"})["receipt_id"])
     if witness:
-        w = led.emit("self_verify", {"status": "SELF_VERIFIED_PAYABLE", "payability_passed": True})["receipt_id"]
+        w = led.emit("self_verify", {"status": "SELF_VERIFIED_PAYABLE", "payability_passed": True, "symbolic_concrete_exact": True, "pnl_measured_from_replay": True, "attacker_net_delta": 5000, "victim_net_delta": -5000})["receipt_id"]
         add_source(tmp_path, "no published audits", [])
         led.emit("known_issue_audit", audit(
             tmp_path, load_and_verify_receipts(tmp_path)[0], finding_id="F", description="d", finding_receipt_ids=[w],

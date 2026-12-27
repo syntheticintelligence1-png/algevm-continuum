@@ -799,6 +799,12 @@ class NeuroSymbolicSession:
                 "payability_passed": bool(res.payability.passed) if res.payability else False,
                 "classification": res.payability.classification if res.payability else None,
                 "kill_reason": res.payability.kill_reason if res.payability else None,
+                # Deltas were read from the concrete replay by this engine, so a payable composition can
+                # ground its own loss (and be the replay an `economic_grounding` points at).
+                "attacker_net_delta": res.payability.attacker_net_delta if res.payability else 0,
+                "victim_net_delta": res.payability.victim_net_delta if res.payability else 0,
+                "symbolic_concrete_exact": bool(res.payability.symbolic_concrete_exact) if res.payability else False,
+                "pnl_measured_from_replay": res.payability is not None,
                 "elapsed_ms": round(res.elapsed_ms, 1),
                 "summary": res.summary,
             },
@@ -984,6 +990,9 @@ class NeuroSymbolicSession:
         own `ConcreteEVM` replay and seals a `self_verify` receipt (eliminating passive closer spam!).
         Surviving payable findings (`passed=True`) are then routed to `red_team_breaker` for
         independent confirmation + escalation."""
+        # The gate sees only the numbers it is handed; the caller vouches here that the deltas were read
+        # from the concrete replay, not computed. Unvouched deltas do not count as a measured loss.
+        pnl_measured = bool(kwargs.pop("pnl_measured_from_replay", False))
         verdict = evaluate_payability_gates(**kwargs)
         self._emit_receipt(
             "self_verify",
@@ -997,6 +1006,7 @@ class NeuroSymbolicSession:
                 "victim_net_delta": verdict.victim_net_delta,
                 "symbolic_concrete_exact": verdict.symbolic_concrete_exact,
                 "concrete_verified": verdict.symbolic_concrete_exact,
+                "pnl_measured_from_replay": pnl_measured,
             },
         )
         return verdict
@@ -1601,4 +1611,49 @@ class NeuroSymbolicSession:
             finding_receipt_ids=finding_receipt_ids, rulings=rulings,
         )
         self._emit_receipt("known_issue_audit", payload)
+        return payload
+
+    def ground_economics(
+        self,
+        *,
+        finding_id: str,
+        finding_receipt_ids: list[str] | tuple[str, ...],
+        claimed_loss: int,
+        unit: str,
+        source: str,
+        replay_receipt_id: str | None = None,
+        conservation_deficit: int | None = None,
+        deficit_evidence: str = "",
+        arming_seconds: int = 0,
+        live_horizon_seconds: int = 3600,
+        reported_live: bool = True,
+        reported_severity: str = "",
+        severity_floor_units: int = 0,
+        notes: str = "",
+    ) -> dict[str, Any]:
+        """Seal an `economic_grounding` receipt binding a payable finding's claimed loss to evidence.
+
+        The gate accepts the loss only if `source="CONCRETE_REPLAY"` and `replay_receipt_id` points at a
+        bit-exact replay whose measured loss is at least `claimed_loss`, and (when given) `claimed_loss` is
+        within the proven `conservation_deficit`. A profit that needs `arming_seconds` beyond
+        `live_horizon_seconds` cannot be `reported_live`."""
+        from algevm.economic_grounding import EconomicGrounding
+
+        payload = EconomicGrounding(
+            finding_id=finding_id,
+            finding_receipt_ids=list(finding_receipt_ids),
+            claimed_loss=claimed_loss,
+            unit=unit,
+            source=source,
+            replay_receipt_id=replay_receipt_id,
+            conservation_deficit=conservation_deficit,
+            deficit_evidence=deficit_evidence,
+            arming_seconds=arming_seconds,
+            live_horizon_seconds=live_horizon_seconds,
+            reported_live=reported_live,
+            reported_severity=reported_severity,
+            severity_floor_units=severity_floor_units,
+            notes=notes,
+        ).to_dict()
+        self._emit_receipt("economic_grounding", payload)
         return payload

@@ -799,6 +799,12 @@ class NeuroSymbolicSession:
                 "payability_passed": bool(res.payability.passed) if res.payability else False,
                 "classification": res.payability.classification if res.payability else None,
                 "kill_reason": res.payability.kill_reason if res.payability else None,
+                # Deltas were read from the concrete replay by this engine, so a payable composition can
+                # ground its own loss (and be the replay an `economic_grounding` points at).
+                "attacker_net_delta": res.payability.attacker_net_delta if res.payability else 0,
+                "victim_net_delta": res.payability.victim_net_delta if res.payability else 0,
+                "symbolic_concrete_exact": bool(res.payability.symbolic_concrete_exact) if res.payability else False,
+                "pnl_measured_from_replay": res.payability is not None,
                 "elapsed_ms": round(res.elapsed_ms, 1),
                 "summary": res.summary,
             },
@@ -1621,6 +1627,8 @@ class NeuroSymbolicSession:
         arming_seconds: int = 0,
         live_horizon_seconds: int = 3600,
         reported_live: bool = True,
+        reported_severity: str = "",
+        severity_floor_units: int = 0,
         notes: str = "",
     ) -> dict[str, Any]:
         """Seal an `economic_grounding` receipt binding a payable finding's claimed loss to evidence.
@@ -1643,6 +1651,8 @@ class NeuroSymbolicSession:
             arming_seconds=arming_seconds,
             live_horizon_seconds=live_horizon_seconds,
             reported_live=reported_live,
+            reported_severity=reported_severity,
+            severity_floor_units=severity_floor_units,
             notes=notes,
         ).to_dict()
         self._emit_receipt("economic_grounding", payload)

@@ -1,0 +1,105 @@
+"""Regression: Alchemix Cluster 3 was reported High ($87.8k at risk) from formula math, but an
+executed fork PoC nets ~break-even and the provable conservation deficit is ~$28. A payable
+finding's dollar figure must be the loss its own replay measured, within the proven deficit."""
+
+import pytest
+
+from algevm.cegar_reducer import NeuroSymbolicSession
+from algevm.economic_grounding import EconomicGrounding, check_run, grounding_violations, measured_loss
+from algevm.receipts import ReceiptLedger, load_and_verify_receipts
+
+
+def payable(tmp_path, *, agent="hunter", exact=True, attacker=0, victim=0):
+    return ReceiptLedger(tmp_path, agent_id=agent).emit(
+        "self_verify",
+        {
+            "status": "SELF_VERIFIED_PAYABLE",
+            "payability_passed": True,
+            "symbolic_concrete_exact": exact,
+            "attacker_net_delta": attacker,
+            "victim_net_delta": victim,
+        },
+    )["receipt_id"]
+
+
+def ground(tmp_path, fid, **kw):
+    params = dict(
+        finding_id="C3", finding_receipt_ids=[fid], claimed_loss=0, unit="MYT", source="CONCRETE_REPLAY",
+        replay_receipt_id=fid,
+    )
+    params.update(kw)
+    return ReceiptLedger(tmp_path, agent_id="cert").emit("economic_grounding", EconomicGrounding(**params).to_dict())["receipt_id"]
+
+
+def codes(tmp_path):
+    valid, _ = load_and_verify_receipts(tmp_path)
+    return {v["code"] for v in check_run(valid)}
+
+
+def test_measured_loss_reads_only_bitexact_replays():
+    assert measured_loss({"kind": "self_verify", "payload": {"symbolic_concrete_exact": True, "victim_net_delta": -28}}) == 28
+    assert measured_loss({"kind": "self_verify", "payload": {"symbolic_concrete_exact": False, "victim_net_delta": -28}}) is None
+    assert measured_loss({"kind": "parametric_arming", "payload": {"symbolic_concrete_exact": True, "victim_net_delta": -28}}) is None
+
+
+def test_formula_impact_is_not_grounded(tmp_path):
+    fid = payable(tmp_path, victim=-28)
+    ground(tmp_path, fid, claimed_loss=87_800, source="FORMULA", replay_receipt_id=None)
+    assert "V14_UNGROUNDED_IMPACT" in codes(tmp_path)
+
+
+def test_claim_above_measured_replay_is_blocked(tmp_path):
+    fid = payable(tmp_path, victim=-28)
+    ground(tmp_path, fid, claimed_loss=87_800)
+    assert "V14_UNGROUNDED_IMPACT" in codes(tmp_path)
+
+
+def test_claim_above_conservation_deficit_is_blocked(tmp_path):
+    fid = payable(tmp_path, victim=-28)
+    ground(tmp_path, fid, claimed_loss=28, conservation_deficit=10)
+    assert "V14_LOSS_EXCEEDS_DEFICIT" in codes(tmp_path)
+
+
+def test_latent_profit_cannot_be_reported_live(tmp_path):
+    fid = payable(tmp_path, victim=-28)
+    ground(tmp_path, fid, claimed_loss=28, conservation_deficit=28, arming_seconds=10_000_000, reported_live=True)
+    assert "V14_LATENT_REPORTED_LIVE" in codes(tmp_path)
+
+
+def test_executed_and_bounded_claim_passes(tmp_path):
+    fid = payable(tmp_path, victim=-28)
+    ground(tmp_path, fid, claimed_loss=28, conservation_deficit=28, arming_seconds=0)
+    assert codes(tmp_path) == set()
+
+
+def test_payable_witness_without_measured_loss_needs_grounding(tmp_path):
+    payable(tmp_path, exact=False, victim=-28)
+    assert "V14_UNGROUNDED_IMPACT" in codes(tmp_path)
+
+
+def test_ordinary_pipeline_witness_with_measured_loss_is_not_blocked(tmp_path):
+    payable(tmp_path, victim=-5000)
+    assert codes(tmp_path) == set()
+
+
+def test_source_must_be_known():
+    with pytest.raises(ValueError):
+        EconomicGrounding(finding_id="C3", finding_receipt_ids=["r"], claimed_loss=1, unit="MYT", source="VIBES")
+
+
+def test_concrete_replay_must_name_a_replay():
+    with pytest.raises(ValueError):
+        EconomicGrounding(finding_id="C3", finding_receipt_ids=["r"], claimed_loss=1, unit="MYT", source="CONCRETE_REPLAY")
+
+
+def test_session_ground_economics_seals_receipt(tmp_path):
+    sess = NeuroSymbolicSession({}, manifold_dir=tmp_path, agent_id="cert", allow_empty_contracts=True)
+    fid = payable(tmp_path, victim=-28)
+    out = sess.ground_economics(
+        finding_id="C3", finding_receipt_ids=[fid], claimed_loss=28, unit="MYT",
+        source="CONCRETE_REPLAY", replay_receipt_id=fid, conservation_deficit=28,
+    )
+    assert out["schema"] == "algevm.economic_grounding.v1"
+    valid, _ = load_and_verify_receipts(tmp_path)
+    assert any(r["kind"] == "economic_grounding" for r in valid)
+    assert check_run(valid) == []

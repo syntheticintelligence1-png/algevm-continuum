@@ -1602,3 +1602,44 @@ class NeuroSymbolicSession:
         )
         self._emit_receipt("known_issue_audit", payload)
         return payload
+
+    def ground_economics(
+        self,
+        *,
+        finding_id: str,
+        finding_receipt_ids: list[str] | tuple[str, ...],
+        claimed_loss: int,
+        unit: str,
+        source: str,
+        replay_receipt_id: str | None = None,
+        conservation_deficit: int | None = None,
+        deficit_evidence: str = "",
+        arming_seconds: int = 0,
+        live_horizon_seconds: int = 3600,
+        reported_live: bool = True,
+        notes: str = "",
+    ) -> dict[str, Any]:
+        """Seal an `economic_grounding` receipt binding a payable finding's claimed loss to evidence.
+
+        The gate accepts the loss only if `source="CONCRETE_REPLAY"` and `replay_receipt_id` points at a
+        bit-exact replay whose measured loss is at least `claimed_loss`, and (when given) `claimed_loss` is
+        within the proven `conservation_deficit`. A profit that needs `arming_seconds` beyond
+        `live_horizon_seconds` cannot be `reported_live`."""
+        from algevm.economic_grounding import EconomicGrounding
+
+        payload = EconomicGrounding(
+            finding_id=finding_id,
+            finding_receipt_ids=list(finding_receipt_ids),
+            claimed_loss=claimed_loss,
+            unit=unit,
+            source=source,
+            replay_receipt_id=replay_receipt_id,
+            conservation_deficit=conservation_deficit,
+            deficit_evidence=deficit_evidence,
+            arming_seconds=arming_seconds,
+            live_horizon_seconds=live_horizon_seconds,
+            reported_live=reported_live,
+            notes=notes,
+        ).to_dict()
+        self._emit_receipt("economic_grounding", payload)
+        return payload

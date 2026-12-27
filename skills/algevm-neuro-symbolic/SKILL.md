@@ -47,6 +47,7 @@ All of these must hold:
 - A live instance meets the exploit condition. `ARMING_NOT_EVALUATED` means nobody has checked; nonzero storage is not evidence.
 - If arming is a function of time or a keeper cadence (a window that opens and closes), one block cannot decide it. A single cold read is `ARMING_UNDERSAMPLED`, never "latent" or clean. Mine the arming onsets from historical logs (`cadence_from_logs`) and report the recurring `PERIODICALLY_ARMED_CADENCE` with its period, window and duty cycle. A schedule that has since stopped does not count as live. Logs from one contract that serves several tokens are mixed together, so check each token's cadence separately.
 - The profit or loss is material after gas, fees and liquidity.
+- The dollar figure that decides severity is grounded, not computed. A formula or a parametric search can print any number; payability is what an attacker actually takes. Seal `ground_economics(...)` tying the claimed loss to the bit-exact replay that measured it (`source="CONCRETE_REPLAY"`), keep it within the proven conservation deficit (tracked claims minus assets held — a fully backed balance is not at risk because it is exposed), and if the gain only accrues after a long arming window (yield over months, a keeper window, a lock) do not report it as live. A payable witness whose own replay measured the loss is already grounded; anything else is `V14_UNGROUNDED_IMPACT`.
 - It is not just a known bug pattern with extra maths. Check `mdl_sentence` and prior audits, and score novelty with `evaluate_mdl_from_receipts(...)` so claimed math components are backed by real SHA-256 solver receipts and `TopologyMoat` (off-repo/live-clone discovery) stays separate from `MathMoat` (incompressible algebraic proof).
 - Nobody has published it. Before the audit, load every prior audit, fix PR and known-issues list with `python -m algevm known-issues`. Then call `audit_known_issues(...)` on each finding. A match means a certifier who did not produce the finding must read both and rule it `DUPLICATE` or `DISTINCT` with a reason. Same stuck funds through a new entry path is usually a duplicate. No match covers only the sources you loaded, so name them and never call the finding new on that basis alone.
 - You can explain the cause in plain words and name the smallest fix — and test that fix against sibling bypasses and secondary invariants with `run_patch_bypass_self_play(...)`.
@@ -82,6 +83,9 @@ Run `python -m algevm gate --manifold <DIR>`. The V14 check blocks a run when:
 | `V14_UNBACKED_MDL_MATH_CLAIM` | A `novelty_audit` receipt claimed `MOAT_UNIQUE` without verified SHA-256 solver receipts backing every claimed math component |
 | `V14_KNOWN_ISSUES_NOT_CHECKED` | A payable witness or `MOAT_UNIQUE` claim was never compared with published audits |
 | `V14_KNOWN_ISSUE_UNRESOLVED` | A finding matches a published issue and no independent certifier has ruled on it |
+| `V14_UNGROUNDED_IMPACT` | A payable finding's claimed loss is not the loss its own bit-exact replay measured |
+| `V14_LOSS_EXCEEDS_DEFICIT` | A claimed amount at risk exceeds the proven conservation deficit (backed balances counted as stealable) |
+| `V14_LATENT_REPORTED_LIVE` | A profit that needs a long arming window is reported as live now |
 | `V14_WAVE2_SELFPLAY_MISSING` | `--require-wave2` was set but no verified `patch_self_play` or `wave2_composition` receipt exists on disk |
 
 `undersampled_absences` in the gate output lists the axes still open. It does not block the run, but report them with your results.

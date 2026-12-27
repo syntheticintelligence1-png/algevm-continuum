@@ -66,6 +66,8 @@ VALID_RECEIPT_KINDS = {
     # Continuum V14.2 Wave-2 Compositional Self-Play Receipts
     "patch_self_play",
     "wave2_composition",
+    # Continuum V14.3 Economic-magnitude grounding (loss must be executed + conservation-bounded)
+    "economic_grounding",
 }
 
 SWARM_ROLES = {
@@ -764,6 +766,10 @@ def verify_v9_receipt_gate(
         unchecked, known_duplicates = check_run(manifold_dir, valid, CERTIFIER_ROLES)
         violations.extend(unchecked)
         violations.extend(coverage_violations(valid))
+
+        from algevm.economic_grounding import check_run as economic_check_run
+
+        violations.extend(economic_check_run(valid))
 
     passed = len(violations) == 0
     summary = (

@@ -64,9 +64,18 @@ class EconomicGrounding:
 
 
 def measured_loss(rec: dict[str, Any]) -> Optional[int]:
-    """Largest loss a receipt's bit-exact replay measured, or None if it measured nothing."""
+    """Largest loss a receipt's bit-exact replay measured, or None if it measured nothing.
+
+    `symbolic_concrete_exact` alone is not enough: it says the transactions replayed exactly, not that
+    the reported deltas were read out of that replay. A receipt must also set `pnl_measured_from_replay`,
+    which only the code that computed the deltas from the concrete EVM (or a hunter explicitly vouching
+    for that) may do."""
     p = rec.get("payload") or {}
-    if rec.get("kind") not in REPLAY_KINDS or not p.get("symbolic_concrete_exact"):
+    if (
+        rec.get("kind") not in REPLAY_KINDS
+        or not p.get("symbolic_concrete_exact")
+        or not p.get("pnl_measured_from_replay")
+    ):
         return None
     deltas = [p.get("attacker_net_delta"), p.get("victim_net_delta")]
     if all(d is None for d in deltas):

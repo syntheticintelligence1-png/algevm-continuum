@@ -984,6 +984,9 @@ class NeuroSymbolicSession:
         own `ConcreteEVM` replay and seals a `self_verify` receipt (eliminating passive closer spam!).
         Surviving payable findings (`passed=True`) are then routed to `red_team_breaker` for
         independent confirmation + escalation."""
+        # The gate sees only the numbers it is handed; the caller vouches here that the deltas were read
+        # from the concrete replay, not computed. Unvouched deltas do not count as a measured loss.
+        pnl_measured = bool(kwargs.pop("pnl_measured_from_replay", False))
         verdict = evaluate_payability_gates(**kwargs)
         self._emit_receipt(
             "self_verify",
@@ -997,6 +1000,7 @@ class NeuroSymbolicSession:
                 "victim_net_delta": verdict.victim_net_delta,
                 "symbolic_concrete_exact": verdict.symbolic_concrete_exact,
                 "concrete_verified": verdict.symbolic_concrete_exact,
+                "pnl_measured_from_replay": pnl_measured,
             },
         )
         return verdict

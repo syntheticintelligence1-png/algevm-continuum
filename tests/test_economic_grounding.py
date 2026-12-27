@@ -9,13 +9,14 @@ from algevm.economic_grounding import EconomicGrounding, check_run, grounding_vi
 from algevm.receipts import ReceiptLedger, load_and_verify_receipts
 
 
-def payable(tmp_path, *, agent="hunter", exact=True, attacker=0, victim=0):
+def payable(tmp_path, *, agent="hunter", exact=True, measured=True, attacker=0, victim=0):
     return ReceiptLedger(tmp_path, agent_id=agent).emit(
         "self_verify",
         {
             "status": "SELF_VERIFIED_PAYABLE",
             "payability_passed": True,
             "symbolic_concrete_exact": exact,
+            "pnl_measured_from_replay": measured,
             "attacker_net_delta": attacker,
             "victim_net_delta": victim,
         },
@@ -37,9 +38,18 @@ def codes(tmp_path):
 
 
 def test_measured_loss_reads_only_bitexact_replays():
-    assert measured_loss({"kind": "self_verify", "payload": {"symbolic_concrete_exact": True, "victim_net_delta": -28}}) == 28
-    assert measured_loss({"kind": "self_verify", "payload": {"symbolic_concrete_exact": False, "victim_net_delta": -28}}) is None
-    assert measured_loss({"kind": "parametric_arming", "payload": {"symbolic_concrete_exact": True, "victim_net_delta": -28}}) is None
+    def loss(kind="self_verify", **p):
+        return measured_loss({"kind": kind, "payload": {
+            "symbolic_concrete_exact": True, "pnl_measured_from_replay": True, "victim_net_delta": -28, **p}})
+    assert loss() == 28
+    assert loss(symbolic_concrete_exact=False) is None
+    assert loss(kind="parametric_arming") is None
+
+
+def test_exact_replay_does_not_vouch_for_the_numbers(tmp_path):
+    # A trivial trace replays exactly while the reported delta is a hand-fed formula result.
+    payable(tmp_path, exact=True, measured=False, victim=-87_800)
+    assert "V14_UNGROUNDED_IMPACT" in codes(tmp_path)
 
 
 def test_formula_impact_is_not_grounded(tmp_path):
